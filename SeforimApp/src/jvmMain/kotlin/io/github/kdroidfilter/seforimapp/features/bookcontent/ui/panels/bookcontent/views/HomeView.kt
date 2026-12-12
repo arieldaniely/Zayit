@@ -369,6 +369,8 @@ internal fun UnifiedSearchBar(
 ) {
     // Keep state outside the sections so it persists across their recompositions
     val scope = rememberCoroutineScope()
+    val isTabSelected = LocalTabSelected.current
+    val tabIsActive by rememberUpdatedState(isTabSelected)
 
     fun focusAfterDelay(
         @StructuredScope scope: CoroutineScope,
@@ -377,7 +379,7 @@ internal fun UnifiedSearchBar(
     ) {
         scope.launch {
             delay(ms.milliseconds)
-            focusRequester.requestFocus()
+            if (tabIsActive) focusRequester.requestFocus()
         }
     }
 
@@ -446,9 +448,9 @@ internal fun UnifiedSearchBar(
 
     // Back to the bar once a book is picked, to type in its TOC
     LaunchedEffect(searchUi.selectedScopeBook?.id) {
-        if (searchUi.selectedScopeBook != null && searchUi.bookPickedByUser) {
+        if (isTabSelected && searchUi.selectedScopeBook != null && searchUi.bookPickedByUser) {
             delay(80.milliseconds)
-            mainSearchFocusRequester.requestFocus()
+            if (tabIsActive) mainSearchFocusRequester.requestFocus()
         }
     }
     val mappedBookSuggestionsForBar =
@@ -1310,9 +1312,11 @@ internal fun SearchBar(
     // Auto-focus the main search field on first composition
     val internalFocusRequester = remember { FocusRequester() }
     val effectiveFocusRequester = focusRequester ?: internalFocusRequester
-    LaunchedEffect(Unit) {
-        delay(200.milliseconds)
-        if (enabled && autoFocus) effectiveFocusRequester.requestFocus()
+    LaunchedEffect(enabled, autoFocus, isTabSelected) {
+        if (enabled && autoFocus && isTabSelected) {
+            withFrameNanos { }
+            effectiveFocusRequester.requestFocus()
+        }
     }
 
     // Predictive suggestions management for REFERENCE mode while keeping TextField style

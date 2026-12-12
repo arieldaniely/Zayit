@@ -1,6 +1,7 @@
 package io.github.kdroidfilter.seforimapp.core.presentation.tabs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -12,6 +13,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,7 +22,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.Lifecycle
@@ -333,11 +339,22 @@ fun TabsContent() {
             key(saveableKey) {
                 saveableStateHolder.SaveableStateProvider(saveableKey) {
                     val tabOwner = tabOwners.getOrPut(tabId) { SimpleTabViewModelOwner(tabId) }
+                    val focusRequester = remember { FocusRequester() }
+                    var hasFocus by remember { mutableStateOf(false) }
+                    var placed by remember(isSelected) { mutableStateOf(false) }
+                    // Give keyboard focus to the active tab once its layout is visible again.
+                    LaunchedEffect(isSelected, placed) {
+                        if (isSelected && placed && !hasFocus) focusRequester.requestFocus()
+                    }
                     CompositionLocalProvider(LocalTabSelected provides isSelected) {
                         Box(
                             modifier =
                                 Modifier
                                     .fillMaxSize()
+                                    .onPlaced { placed = isSelected }
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { hasFocus = it.hasFocus }
+                                    .focusable(enabled = isSelected)
                                     .layout { measurable, constraints ->
                                         // Selected: measure + place normally. Hidden: skip both so
                                         // the subtree stays composed (alive) but incurs no layout
@@ -703,7 +720,10 @@ internal fun rememberSearchShellActions(viewModel: SearchResultViewModel): Searc
                 viewModel.onEvent(SearchResultViewModel.SearchResultEvents.SetQuery(q))
                 viewModel.onEvent(SearchResultViewModel.SearchResultEvents.ExecuteSearch)
             },
-            onQueryChange = { q -> viewModel.onEvent(SearchResultViewModel.SearchResultEvents.SetQuery(q)) },
+            onQueryChange = { q ->
+                viewModel.setDraft(q)
+                viewModel.setQuery(q)
+            },
             onModeChange = { mode ->
                 viewModel.onEvent(SearchResultViewModel.SearchResultEvents.SetMode(mode))
             },

@@ -29,7 +29,7 @@ class SmartFindEmbeddingRoleTest {
             every { embedder.embed("$related.", SeforimEmbedder.Role.PASSAGE) } returns floatArrayOf(1f, 0f)
             every { embedder.embed("$unrelated.", SeforimEmbedder.Role.PASSAGE) } returns floatArrayOf(0f, 1f)
             every {
-                vectors.search(any(), any<SemanticSearchOptions>(), false, listOf(7L), any())
+                vectors.search(any(), any<SemanticSearchOptions>(), false, listOf(7L), lineIds = null, checkCancelled = any())
             } returns listOf(DenseHit(11, 7, 1f))
             every { lexical.openSession(any(), any(), any(), any(), any(), any(), any(), any()) } returns null
             val engine = HybridSearchEngine(lexical, null, Path.of("unused"), resolveLine = { _, _, _ -> null })

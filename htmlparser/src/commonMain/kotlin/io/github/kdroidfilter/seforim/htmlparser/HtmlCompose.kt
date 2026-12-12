@@ -41,10 +41,13 @@ private val htmlParser = HtmlParser()
  * A citation link is told by its color, underlined only under the pointer: Compose draws an underline at the font's
  * underline position, which can't be lowered and crosses the vowels below the letters.
  */
-private fun refLinkStyles(color: Color) =
+private fun refLinkStyles(
+    color: Color,
+    underlineOnHover: Boolean,
+) =
     TextLinkStyles(
         style = SpanStyle(color = color),
-        hoveredStyle = SpanStyle(color = color, textDecoration = TextDecoration.Underline),
+        hoveredStyle = if (underlineOnHover) SpanStyle(textDecoration = TextDecoration.Underline) else null,
     )
 
 /**
@@ -112,6 +115,7 @@ fun buildAnnotatedFromHtml(
     imageContentBuilder: HtmlImageContentBuilder? = null,
     // The commentators whose anchors become passages ([COMMENT_SEGMENT_TAG]); none by default, which costs nothing
     anchorCommentators: Set<String> = emptySet(),
+    underlineLinksOnHover: Boolean = true,
 ): AnnotatedString {
     val parsedElements = htmlParser.parse(html, anchorCommentators)
 
@@ -128,7 +132,7 @@ fun buildAnnotatedFromHtml(
     val defaultSize = baseTextSize
     val effectiveBoldScale = if (boldScale < 1f) 1f else boldScale
 
-    val linkStyles by lazy { refLinkStyles(linkColor) }
+    val linkStyles by lazy { refLinkStyles(linkColor, underlineLinksOnHover) }
 
     return buildAnnotatedString {
         var imageIndex = 0

@@ -43,6 +43,7 @@ class OpenWindow internal constructor(
     internal val tabOwners = mutableMapOf<String, SimpleTabViewModelOwner>()
     internal val tabThumbnails = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.graphics.ImageBitmap>()
     internal var pointerOnStrip by mutableStateOf(false)
+    internal var sourceAssistantOpen by mutableStateOf(false)
 
     internal fun ownerOf(tabId: String) = tabOwners.getOrPut(tabId) { SimpleTabViewModelOwner(tabId) }
 

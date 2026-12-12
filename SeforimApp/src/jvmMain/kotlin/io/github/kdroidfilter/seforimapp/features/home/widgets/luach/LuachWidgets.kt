@@ -747,6 +747,7 @@ internal fun rememberOpenInLibrary(
                         bookId = book.id,
                         tabId = UUID.randomUUID().toString(),
                         lineId = lineId,
+                        shnayimMikra = shnayimMikra,
                     ),
                 )
             }

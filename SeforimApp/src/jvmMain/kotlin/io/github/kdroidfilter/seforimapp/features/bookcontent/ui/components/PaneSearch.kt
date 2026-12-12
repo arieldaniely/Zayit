@@ -32,6 +32,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import io.github.kdroidfilter.seforimapp.core.presentation.components.SearchFieldDecoration
 import io.github.kdroidfilter.seforimapp.core.presentation.components.searchFieldTextStyle
+import io.github.kdroidfilter.seforimapp.core.presentation.tabs.LocalTabSelected
 import io.github.kdroidfilter.seforimapp.features.bookcontent.PlainTextMenus
 import io.github.kdroidfilter.seforimapp.features.bookcontent.state.PaneSearchResult
 import io.github.kdroidfilter.seforimapp.features.bookcontent.state.PaneSearchState
@@ -193,8 +194,9 @@ private fun PaneSearchField(
         }
     }
 
-    LaunchedEffect(focus.requested) {
-        if (focus.requested) {
+    val isTabSelected = LocalTabSelected.current
+    LaunchedEffect(focus.requested, isTabSelected) {
+        if (focus.requested && isTabSelected) {
             focusRequester.requestFocus()
             focus.requested = false
         }

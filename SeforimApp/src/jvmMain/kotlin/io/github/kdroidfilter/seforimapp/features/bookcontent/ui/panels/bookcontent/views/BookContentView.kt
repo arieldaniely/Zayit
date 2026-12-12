@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.runtime.*
 import androidx.compose.runtime.produceState
@@ -72,7 +71,6 @@ import io.github.kdroidfilter.seforimapp.core.coroutines.EfficiencyCoreDispatche
 import io.github.kdroidfilter.seforimapp.core.coroutines.runSuspendCatching
 import io.github.kdroidfilter.seforimapp.core.presentation.components.FindInPageBar
 import io.github.kdroidfilter.seforimapp.core.presentation.components.rememberAppTextZoom
-import io.github.kdroidfilter.seforimapp.core.presentation.components.syncFindField
 import io.github.kdroidfilter.seforimapp.core.presentation.tabs.LocalTabSelected
 import io.github.kdroidfilter.seforimapp.core.presentation.text.CurrentFindMatchColor
 import io.github.kdroidfilter.seforimapp.core.presentation.text.DiacriticsMode
@@ -593,11 +591,10 @@ fun BookContentView(
     // Find-in-page UI state (scoped per tab)
     val deepLinkMarkedLineId by appSettings.deepLinkMarkedLineFlow(tabId).collectAsState()
     val showFind by appSettings.findBarOpenFlow(tabId).collectAsState()
-    val persistedFindQuery by appSettings.findQueryFlow(tabId).collectAsState("")
+    val persistedFindQuery = appSettings.findQuery(tabId)
     val smartModeEnabled by appSettings.findSmartModeFlow(tabId).collectAsState()
     val findFocusRequest by appSettings.findFocusRequestFlow(tabId).collectAsState()
-    val findState = remember(tabId) { TextFieldState() }
-    LaunchedEffect(persistedFindQuery) { syncFindField(findState, persistedFindQuery) }
+    val findState = appSettings.findFieldState(tabId)
 
     // Smart find = embedding-based (vs simple mode which matches literal words): for the typed
     // query we fetch the lines of THIS book closest in meaning (dense KNN over the index) and the
@@ -1288,10 +1285,6 @@ fun BookContentView(
                     onToggleSmartMode =
                         { appSettings.toggleFindSmartMode(tabId) },
                 )
-                LaunchedEffect(findState.text, showFind) {
-                    val q = findState.text.toString()
-                    appSettings.setFindQuery(tabId, if (q.length >= 2) q else "")
-                }
             }
         }
     }
@@ -1757,7 +1750,8 @@ private fun LineItem(
                     }
                     drawNoteUnderlines(layout, noteRanges, noteUnderlineColor)
                     sharedNoteRanges.forEach { (range, color) -> drawNoteUnderlines(layout, listOf(range), color) }
-                }.then(
+                }.referenceLinkUnderline(displayText) { noteLayout }
+                .then(
                     if (findMatchLocator != null) {
                         Modifier.onGloballyPositioned { findMatchLocator.publishText(lineId, it) }
                     } else {

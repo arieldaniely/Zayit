@@ -66,6 +66,8 @@ import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.booktoc.
 import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.categorytree.CategoryTreePanel
 import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.categorytree.SearchCategoryTreePanel
 import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.notes.NotesPanel
+import io.github.kdroidfilter.seforimapp.features.sourceassistant.SourceAssistantView
+import io.github.kdroidfilter.seforimapp.features.sourceassistant.SourceScope
 import io.github.kdroidfilter.seforimapp.framework.desktop.DefaultCommentaryPaneExtent
 import io.github.kdroidfilter.seforimapp.framework.desktop.DockSizes
 import io.github.kdroidfilter.seforimapp.framework.desktop.OpenWindow
@@ -87,8 +89,10 @@ import seforimapp.seforimapp.generated.resources.notes_pane
 import seforimapp.seforimapp.generated.resources.search_book_details
 import seforimapp.seforimapp.generated.resources.search_preview_title
 import seforimapp.seforimapp.generated.resources.sources
+import seforimapp.seforimapp.generated.resources.source_assistant
 import seforimapp.seforimapp.generated.resources.table_of_contents
 import kotlin.math.roundToInt
+import java.util.UUID
 
 /**
  * One pane of the reader: a dock satellite of its window, drawing the window's selected tab.
@@ -129,6 +133,13 @@ enum class ReaderPane(
         Res.string.notes_pane,
         SatellitePlacement.Docked(DockSide.Right, order = 2, extent = 220.dp),
         toggle = BookContentEvent.ToggleNotes,
+        navigation = true,
+    ),
+    SourceAssistant(
+        "source-assistant",
+        Res.string.source_assistant,
+        SatellitePlacement.Docked(DockSide.Right, order = 3, extent = 356.dp),
+        toggle = BookContentEvent.SaveState,
         navigation = true,
     ),
     Targum(
@@ -235,7 +246,11 @@ fun WindowPanes(window: OpenWindow) {
                                 .buildComponentStyling(),
                     ) {
                         if (satellite.placement is SatellitePlacement.Docked) {
-                            PaneBody(window, groupId, pane)
+                            if (pane == ReaderPane.SourceAssistant) {
+                                PaneCard { PaneBody(window, groupId, pane) }
+                            } else {
+                                PaneBody(window, groupId, pane)
+                            }
                         } else {
                             Box(Modifier.fillMaxSize().background(JewelTheme.globalColors.toolwindowBackground)) {
                                 PaneCard { PaneBody(window, groupId, pane) }
@@ -391,12 +406,10 @@ private fun PaneSync(
                 if (followed != current.panes) {
                     followed = current.panes
                     (frame.open - expected).plus(expected - frame.open).forEach {
-                        if (it ==
-                            ReaderPane.Preview
-                        ) {
-                            current.closePreview()
-                        } else {
-                            current.onEvent(it.toggle)
+                        when (it) {
+                            ReaderPane.Preview -> current.closePreview()
+                            ReaderPane.SourceAssistant -> window.sourceAssistantOpen = it in frame.open
+                            else -> current.onEvent(it.toggle)
                         }
                     }
                 }
@@ -431,7 +444,7 @@ private fun PaneSync(
                 saveJob = saveLater(effectScope) { current.onEvent(BookContentEvent.SaveState) }
             }
             // Ready once the inner dock has been measured around the planned columns.
-            val innerPlanned = innerWidthPx(sizes, targets, frame.open, splitter)
+            val innerPlanned = innerWidthPx(sizes, frame.extents + targets, frame.open, splitter)
             if (settled && sizes.innerWidthPx == innerPlanned) window.panesReadyFor = current.tabId
         }
     }
@@ -464,10 +477,14 @@ private fun selectedTabDemand(
             val showDetails by io.github.kdroidfilter.seforimapp.core.settings.AppSettings.bookDetailsPaneFlow
                 .collectAsState()
             val showPreview = search?.previewVisible?.collectAsState()?.value == true && !isBookTextShown(ui)
+            val openPanes = desiredPanes(ui, destination is TabsDestination.Search, showDetails)
             PaneDemand(
                 destination.tabId,
-                desiredPanes(ui, destination is TabsDestination.Search, showDetails) +
-                    if (showPreview) setOf(ReaderPane.Preview) else emptySet(),
+                buildSet {
+                    addAll(openPanes)
+                    if (showPreview) add(ReaderPane.Preview)
+                    if (window.sourceAssistantOpen) add(ReaderPane.SourceAssistant)
+                },
                 vm::onEvent,
                 ui.layout,
                 closePreview = { search?.hidePreview() },
@@ -581,7 +598,7 @@ private fun writeBack(
         ReaderPane.Targum -> layout.targumSplitState.positionPercentage = ratio
         ReaderPane.Comments, ReaderPane.Sources -> layout.contentSplitState.positionPercentage = ratio
         // Never planned (see plannedExtents): its size is the dock's own
-        ReaderPane.BookDetails, ReaderPane.Preview -> Unit
+        ReaderPane.BookDetails, ReaderPane.Preview, ReaderPane.SourceAssistant -> Unit
     }
 }
 
@@ -593,7 +610,7 @@ private fun ReaderPane.position(layout: LayoutState): Float =
         ReaderPane.Notes -> layout.notesSplitState.positionPercentage
         ReaderPane.Targum -> layout.targumSplitState.positionPercentage
         ReaderPane.Comments, ReaderPane.Sources -> layout.contentSplitState.positionPercentage
-        ReaderPane.BookDetails, ReaderPane.Preview -> 0f
+        ReaderPane.BookDetails, ReaderPane.Preview, ReaderPane.SourceAssistant -> 0f
     }
 
 /** The first pane's minimum of this pane's split (the text, for the line panes), in dp. */
@@ -639,6 +656,38 @@ private fun SatelliteScope.PaneBody(
 ) {
     val tabs by window.tabsViewModel.state.collectAsState()
     val item = tabs.tabs.getOrNull(tabs.selectedTabIndex) ?: return
+    if (pane == ReaderPane.SourceAssistant) {
+        val destination = item.destination
+        val context =
+            if (destination is TabsDestination.Home || destination is TabsDestination.BookContent ||
+                destination is TabsDestination.PdfContent || destination is TabsDestination.Search
+            ) {
+                key(destination.tabId) {
+                    val state by tabBookViewModel(window.ownerOf(destination.tabId), destination).uiState.collectAsState()
+                    state
+                }
+            } else {
+                null
+            }
+        val book = context?.navigation?.selectedBook
+        val section = context?.toc?.breadcrumbPath?.lastOrNull()
+        val scopes =
+            buildList {
+                book?.let { add(SourceScope(it.title, book = it.id)) }
+                if (book != null && section != null) {
+                    add(SourceScope("${book.title} · ${section.text}", book = book.id, section = section.id))
+                }
+                val categories = listOfNotNull(context?.navigation?.selectedCategory) + context?.navigation?.rootCategories.orEmpty()
+                categories.distinctBy { it.id }.forEach { add(SourceScope(it.title, category = it.id)) }
+            }
+        SourceAssistantView(
+            anchor = context?.content?.primaryLine,
+            contextScopes = scopes,
+            onOpen = { window.tabsViewModel.openTab(TabsDestination.BookContent(it.bookId, UUID.randomUUID().toString(), it.lineId)) },
+            onHide = { window.sourceAssistantOpen = false },
+        )
+        return
+    }
     val tabId = item.destination.tabId
     key(tabId) {
         when (val destination = item.destination) {
@@ -672,6 +721,7 @@ private fun BookPaneBody(
 
     BookTextMenus(uiState = uiState, onEvent = onEvent, diacritics = diacritics, tabUi = tabUi) {
         when (pane) {
+            ReaderPane.SourceAssistant -> Unit
             ReaderPane.Tree ->
                 if (search != null) {
                     SearchTreePane(owner = owner, destination = search, uiState = uiState, onEvent = onEvent, modifier = modifier)

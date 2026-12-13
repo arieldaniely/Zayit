@@ -1,5 +1,6 @@
 """Local, read-only source search for LM Studio on Windows."""
 
+import argparse
 from contextlib import closing
 from html.parser import HTMLParser
 import json
@@ -87,7 +88,23 @@ def zayita_paths():
     if not java.is_file() or not any(app.glob("cli-jvm-*.jar")):
         raise SearchError("בהתקנת זיתא לא נמצא רכיב החיפוש.")
 
-    db = (
+    configured = os.environ.get("ZAYITA_DATABASE_PATH", "").strip()
+    if not configured and sys.platform == "win32":
+        import winreg
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER, r"Software\JavaSoft\Prefs\io\github\arieldaniely\zayita"
+            ) as key:
+                configured, _ = winreg.QueryValueEx(key, "database_path")
+                # Java Preferences escapes uppercase letters, backslashes and Unicode.
+                configured = re.sub(
+                    r"/u([0-9a-fA-F]{4})|/([A-Z])|//|\\",
+                    lambda m: chr(int(m[1], 16)) if m[1] else (m[2] or ("\\" if m[0] == "//" else "/")),
+                    str(configured),
+                ).encode("utf-16", "surrogatepass").decode("utf-16").strip()
+        except OSError:
+            pass
+    db = Path(configured).expanduser() if configured else (
         Path(os.environ["APPDATA"]) / "io.github.arieldaniely.zayita"
         / "databases" / "seforim.db"
     )
@@ -268,7 +285,7 @@ def write_atomic(path, content):
         temporary_path.unlink(missing_ok=True)
 
 
-def install(studio):
+def install(studio, database_path=None):
     if not studio.is_dir():
         raise SearchError("פתח את LM Studio פעם אחת לפני ההתקנה.")
     zayita_paths()
@@ -284,6 +301,8 @@ def install(studio):
         "command": sys.executable,
         "args": ["-I", "-X", "utf8", str(server_path)],
     }
+    if database_path is not None:
+        config["mcpServers"][SERVER_NAME]["args"] += ["--database-path", database_path]
     preset = {
         "identifier": "@local:zayita-sources",
         "name": TITLE,
@@ -307,13 +326,18 @@ def install(studio):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--install"]:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--install", action="store_true")
+    parser.add_argument("--database-path", type=Path)
+    options = parser.parse_args()
+    explicit_path = str(options.database_path.expanduser().resolve()) if options.database_path else None
+    if explicit_path is not None:
+        os.environ["ZAYITA_DATABASE_PATH"] = explicit_path
+    if options.install:
         try:
-            install(Path.home() / ".lmstudio")
+            install(Path.home() / ".lmstudio", explicit_path)
         except (SearchError, OSError, ValueError) as error:
             sys.exit(str(error))
         print(f"ההתקנה הצליחה. פתח מחדש את LM Studio ובחר בפרופיל ״{TITLE}״.")
-    elif len(sys.argv) == 1:
-        serve()
     else:
-        sys.exit("Usage: zayita_mcp.py [--install]")
+        serve()

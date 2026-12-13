@@ -25,17 +25,19 @@ class SourceAssistantTest {
     }
 
     @Test
-    fun repeatedStreamStopsAcrossChunksBeforeParsingPartialJson() = runBlocking {
-        for (field in listOf("reasoning_content", "content")) {
-            val repeated = "נבדוק שוב את אותה השאלה. ".repeat(5)
-            val stream = repeated.chunked(7).joinToString("\n") {
-                """data: {"choices":[{"delta":{"$field":"$it"}}]}"""
-            }
-            kotlin.test.assertFailsWith<ModelRepetition> {
-                readCompletion(stream.reader().buffered()) {}
+    fun repeatedStreamStopsAcrossChunksBeforeParsingPartialJson() =
+        runBlocking {
+            for (field in listOf("reasoning_content", "content")) {
+                val repeated = "נבדוק שוב את אותה השאלה. ".repeat(5)
+                val stream =
+                    repeated.chunked(7).joinToString("\n") {
+                        """data: {"choices":[{"delta":{"$field":"$it"}}]}"""
+                    }
+                kotlin.test.assertFailsWith<ModelRepetition> {
+                    readCompletion(stream.reader().buffered()) {}
+                }
             }
         }
-    }
 
     @Test
     fun longDistinctTextAndTwoCopiesAreAllowed() {
@@ -45,18 +47,19 @@ class SourceAssistantTest {
     }
 
     @Test
-    fun retryOnceOnlyForRepetition() = runBlocking {
-        val attempts = mutableListOf<Boolean>()
-        kotlin.test.assertFailsWith<ModelRepetition> {
-            retryRepetition<Unit> {
-                attempts.add(it)
-                throw ModelRepetition()
+    fun retryOnceOnlyForRepetition() =
+        runBlocking {
+            val attempts = mutableListOf<Boolean>()
+            kotlin.test.assertFailsWith<ModelRepetition> {
+                retryRepetition<Unit> {
+                    attempts.add(it)
+                    throw ModelRepetition()
+                }
             }
+            assertEquals(listOf(false, true), attempts)
+            assertTrue(retryRepetition { if (it) true else throw ModelRepetition() })
+            Unit
         }
-        assertEquals(listOf(false, true), attempts)
-        assertTrue(retryRepetition { if (it) true else throw ModelRepetition() })
-        Unit
-    }
 
     @Test
     fun hardStopEvenWithProgressAndEarlyStopWithoutIt() {
@@ -73,25 +76,29 @@ class SourceAssistantTest {
     }
 
     @Test
-    fun historyRoundTripAndDelete() = runBlocking {
-        val root = java.nio.file.Files.createTempDirectory("chat-history")
-        val history = SourceHistory(root)
-        val id = java.util.UUID.randomUUID()
-        try {
-            val card = SourceCard(1, 2, "אבות", "בן שלש עשרה למצוות")
-            val turn = SavedTurn("מתי?", SourceAnswer(listOf(card), conclusion = "סיכום", repetitionStopped = true))
-            history.save(id, listOf(turn))
-            history.save(id, listOf(turn, turn))
-            assertEquals(id, history.list().single().id)
-            assertEquals(listOf(turn, turn), history.load(id))
-            assertTrue(history.delete(id))
-            assertTrue(history.list().isEmpty())
-        } finally {
-            history.delete(id)
-            java.nio.file.Files.deleteIfExists(root)
+    fun historyRoundTripAndDelete() =
+        runBlocking {
+            val root =
+                java.nio.file.Files
+                    .createTempDirectory("chat-history")
+            val history = SourceHistory(root)
+            val id = java.util.UUID.randomUUID()
+            try {
+                val card = SourceCard(1, 2, "אבות", "בן שלש עשרה למצוות")
+                val turn = SavedTurn("מתי?", SourceAnswer(listOf(card), conclusion = "סיכום", repetitionStopped = true))
+                history.save(id, listOf(turn))
+                history.save(id, listOf(turn, turn))
+                assertEquals(id, history.list().single().id)
+                assertEquals(listOf(turn, turn), history.load(id))
+                assertTrue(history.delete(id))
+                assertTrue(history.list().isEmpty())
+            } finally {
+                history.delete(id)
+                java.nio.file.Files
+                    .deleteIfExists(root)
+            }
+            Unit
         }
-        Unit
-    }
 
     @Test
     fun removeUnrelatedPassagesFromMixedSelections() {
@@ -108,18 +115,20 @@ class SourceAssistantTest {
     }
 
     @Test
-    fun streamShowsProgressBeforeJson() = runBlocking {
-        val stream = listOf(
-            """data: {"choices":[{"delta":{"reasoning_content":"א"}}]}""",
-            """data: {"choices":[{"delta":{"reasoning_content":"ב"}}]}""",
-            """data: {"choices":[{"delta":{"content":"{}"}}]}""",
-            "data: [DONE]",
-        )
-        val events = mutableListOf<String>()
-        val result = readCompletion(stream.joinToString("\n").reader().buffered()) { events.add(it) }
-        assertEquals(listOf("", "א", "אב"), events)
-        assertTrue(result.answer.isEmpty())
-    }
+    fun streamShowsProgressBeforeJson() =
+        runBlocking {
+            val stream =
+                listOf(
+                    """data: {"choices":[{"delta":{"reasoning_content":"א"}}]}""",
+                    """data: {"choices":[{"delta":{"reasoning_content":"ב"}}]}""",
+                    """data: {"choices":[{"delta":{"content":"{}"}}]}""",
+                    "data: [DONE]",
+                )
+            val events = mutableListOf<String>()
+            val result = readCompletion(stream.joinToString("\n").reader().buffered()) { events.add(it) }
+            assertEquals(listOf("", "א", "אב"), events)
+            assertTrue(result.answer.isEmpty())
+        }
 
     @Test
     fun researchAgainstLocalModel() {
@@ -128,17 +137,22 @@ class SourceAssistantTest {
         try {
             val calls = mutableListOf<ResearchCall>()
             val research = SourceResearch(runtime, requireNotNull(runtime.discoverModel()), {}, {})
-            val answer = runBlocking {
-                research.run("מה המקור לגיל בר מצווה?", emptyList(), null, emptyList(), null) { call ->
-                    calls.add(call)
-                    if (calls.size == 1) SourceAnswer() else SourceAnswer(
-                        listOf(
-                            SourceCard(1, 1, "משנה אבות ה כא", "בן חמש שנים למקרא בן עשר למשנה בן שלש עשרה למצוות"),
-                            SourceCard(2, 2, "בראשית א א", "בראשית ברא אלהים את השמים ואת הארץ"),
-                        ),
-                    )
+            val answer =
+                runBlocking {
+                    research.run("מה המקור לגיל בר מצווה?", emptyList(), null, emptyList(), null) { call ->
+                        calls.add(call)
+                        if (calls.size == 1) {
+                            SourceAnswer()
+                        } else {
+                            SourceAnswer(
+                                listOf(
+                                    SourceCard(1, 1, "משנה אבות ה כא", "בן חמש שנים למקרא בן עשר למשנה בן שלש עשרה למצוות"),
+                                    SourceCard(2, 2, "בראשית א א", "בראשית ברא אלהים את השמים ואת הארץ"),
+                                ),
+                            )
+                        }
+                    }
                 }
-            }
             println("Research tools: ${calls.map { it.query }}, refs: ${answer.cards.map { it.title }}, overview: ${answer.overview}")
             assertTrue(calls.map { it.query }.distinct().size > 1)
             assertEquals(listOf(1L), answer.cards.map { it.lineId })
@@ -154,11 +168,12 @@ class SourceAssistantTest {
         val runtime = LocalSourceModel(settings)
         try {
             val file = requireNotNull(runtime.discoverModel())
-            val schema = buildJsonObject {
-                put("type", "object")
-                put("properties", buildJsonObject {})
-                put("additionalProperties", false)
-            }
+            val schema =
+                buildJsonObject {
+                    put("type", "object")
+                    put("properties", buildJsonObject {})
+                    put("additionalProperties", false)
+                }
             runBlocking {
                 suspend fun request() = runtime.decide(file, "Return an empty JSON object.", buildJsonObject {}, schema)
                 val loading = launch { request() }
@@ -196,32 +211,41 @@ class SourceAssistantTest {
     }
 
     @Test
-    fun preferFoundationsAndFillFromLibrary() = runBlocking {
-        val scopes = mutableListOf<Boolean>()
-        val cards = searchLibrary("כבוד הבריות", SourceScope()) { area ->
-            scopes.add(area.baseOnly)
-            val ids = if (area.baseOnly) 1L..8L else 7L..20L
-            ids.map { SourceCard(it, it, "ספר $it", "קטע $it") }
+    fun preferFoundationsAndFillFromLibrary() =
+        runBlocking {
+            val scopes = mutableListOf<Boolean>()
+            val cards =
+                searchLibrary("כבוד הבריות", SourceScope()) { area ->
+                    scopes.add(area.baseOnly)
+                    val ids = if (area.baseOnly) 1L..8L else 7L..20L
+                    ids.map { SourceCard(it, it, "ספר $it", "קטע $it") }
+                }
+            assertEquals(listOf(true, false), scopes)
+            assertEquals(8, cards.size)
+            assertEquals(5, cards.count { it.foundation })
+            assertTrue(cards.take(5).all { it.foundation })
+            val only =
+                searchLibrary("רק בספרי יסוד", SourceScope()) { area ->
+                    assertTrue(area.baseOnly)
+                    emptyList()
+                }
+            assertTrue(only.isEmpty())
+            val fallback = searchLibrary("בר מצווה", SourceScope()) { if (it.baseOnly) emptyList() else cards }
+            assertEquals(cards, fallback)
         }
-        assertEquals(listOf(true, false), scopes)
-        assertEquals(8, cards.size)
-        assertEquals(5, cards.count { it.foundation })
-        assertTrue(cards.take(5).all { it.foundation })
-        val only = searchLibrary("רק בספרי יסוד", SourceScope()) { area ->
-            assertTrue(area.baseOnly)
-            emptyList()
-        }
-        assertTrue(only.isEmpty())
-        val fallback = searchLibrary("בר מצווה", SourceScope()) { if (it.baseOnly) emptyList() else cards }
-        assertEquals(cards, fallback)
-    }
 
     @Test
     fun timelineRetainsLongOutputAndUpdatesToolInPlace() {
         val long = "אבג ".repeat(1200)
         val review = SourceStep(SourceAction.REVIEW, "בדיקה")
-        val events = emptyList<SourceEvent>().thinkingUpdate("").thinkingUpdate(long)
-            .toolUpdate(review).thinkingUpdate("").thinkingUpdate("סינון").toolUpdate(review.copy(count = 1))
+        val events =
+            emptyList<SourceEvent>()
+                .thinkingUpdate("")
+                .thinkingUpdate(long)
+                .toolUpdate(review)
+                .thinkingUpdate("")
+                .thinkingUpdate("סינון")
+                .toolUpdate(review.copy(count = 1))
         assertEquals(3, events.size)
         assertEquals(long, (events.first() as SourceEvent.Thought).text)
         assertEquals(1, (events[1] as SourceEvent.Tool).step.count)
@@ -231,20 +255,22 @@ class SourceAssistantTest {
 
     @Test
     fun compactionKeepsReferenceAndBestSentenceWithoutMutatingInput() {
-        val data = kotlinx.serialization.json.Json.parseToJsonElement(
-            """{"question":"מצוות","results":[{"target":4,"text":"משפט פתיחה. שלש עשרה למצוות."}]}""",
-        ) as kotlinx.serialization.json.JsonObject
+        val data =
+            kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"question":"מצוות","results":[{"target":4,"text":"משפט פתיחה. שלש עשרה למצוות."}]}""",
+            ) as kotlinx.serialization.json.JsonObject
         val compact = compactContext(data).toString()
         assertTrue("מצוות" in compact && "4" in compact && "פתיחה" !in compact)
         assertTrue("פתיחה" in data.toString())
     }
 
     @Test
-    fun neverAcceptModelLengthStopAsComplete() = runBlocking {
-        val input = """data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"length"}]}"""
-        kotlin.test.assertFailsWith<ModelContextFull> { readCompletion(input.reader().buffered()) {} }
-        Unit
-    }
+    fun neverAcceptModelLengthStopAsComplete() =
+        runBlocking {
+            val input = """data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"length"}]}"""
+            kotlin.test.assertFailsWith<ModelContextFull> { readCompletion(input.reader().buffered()) {} }
+            Unit
+        }
 
     @Test
     fun keepFullCommentatorNameAndReferenceDespiteQuotationMarks() {

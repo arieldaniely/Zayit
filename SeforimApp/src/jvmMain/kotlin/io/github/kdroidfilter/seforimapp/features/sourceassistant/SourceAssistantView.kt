@@ -105,7 +105,7 @@ private data class SourceExchange(
     val answer: SourceAnswer? = null,
 )
 
-private data class SourcePalette(
+internal data class SourcePalette(
     val surface: Color,
     val accent: Color,
     val text: Color,
@@ -128,6 +128,13 @@ internal fun SourceAssistantView(
     DisposableEffect(runtime) { onDispose { runtime.dispose() } }
     val assistant = remember(graph, runtime) { SourceAssistant(graph, runtime) }
     val coroutine = rememberCoroutineScope()
+    var options by remember { mutableStateOf(AssistantOptions.load(graph.settings)) }
+    var apiKey by remember { mutableStateOf("") }
+    fun updateOptions(value: AssistantOptions) {
+        if (value.endpoint != options.endpoint) apiKey = ""
+        options = value
+        value.save(graph.settings)
+    }
     var file by remember { mutableStateOf<Path?>(null) }
     var runtimeReady by remember { mutableStateOf(false) }
     var foundModels by remember { mutableStateOf(emptyList<Path>()) }
@@ -181,6 +188,8 @@ internal fun SourceAssistantView(
                             text,
                             contextScopes,
                             file.takeIf { runtimeReady },
+                            options,
+                            apiKey,
                             anchor,
                             last?.answer?.cards.orEmpty(),
                             last?.question,
@@ -203,12 +212,15 @@ internal fun SourceAssistantView(
                         }
                     } catch (_: CancellationException) {
                         SourceAnswer(status = SourceStatus.CANCELLED)
-                    } catch (failure: Exception) {
-                        System.err.println("Source assistant: ${failure.message}")
+                    } catch (_: Exception) {
                         SourceAnswer(status = SourceStatus.MODEL_ERROR)
                     }
                 exchanges = exchanges.updated(entry) { it.copy(answer = answer) }
-                val turns = exchanges.mapNotNull { exchange -> exchange.answer?.let { SavedTurn(exchange.question, it) } }
+                val turns =
+                    exchanges.mapNotNull { exchange ->
+                        val tools = exchange.timeline.filterIsInstance<SourceEvent.Tool>().map { it.step }
+                        exchange.answer?.let { SavedTurn(exchange.question, it, tools) }
+                    }
                 val id = chatId
                 if (turns.isNotEmpty()) {
                     withContext(kotlinx.coroutines.NonCancellable) {
@@ -247,7 +259,10 @@ internal fun SourceAssistantView(
             }
             if (historyError) Text(stringResource(Res.string.sa_history_error), Modifier.padding(8.dp), color = colors.secondary)
             if (settingsOpen) {
-                SourceChip(stringResource(Res.string.sa_return), colors) { settingsOpen = false }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(Res.string.sa_models), Modifier.weight(1f), color = colors.text, fontWeight = FontWeight.Bold)
+                    SourceChip(stringResource(Res.string.sa_return), colors, selected = true) { settingsOpen = false }
+                }
                 val chooseTitle = stringResource(Res.string.sa_choose_model)
                 val runtimeTitle = stringResource(Res.string.sa_choose_runtime)
                 ModelOptions(
@@ -261,6 +276,10 @@ internal fun SourceAssistantView(
                     work == null,
                     supportsEngineDownload = runtime.canDownloadRuntime,
                     downloadingEngine = engineDownload != null,
+                    options = options,
+                    update = ::updateOptions,
+                    apiKey = apiKey,
+                    onKey = { apiKey = it },
                     onSelect = ::selectModel,
                     onBrowse = {
                         pickFile(chooseTitle, "*.*")?.let { selected ->
@@ -338,7 +357,7 @@ internal fun SourceAssistantView(
                     onBack = { historyOpen = false },
                     onOpen = { id, turns ->
                         chatId = id
-                        exchanges = turns.map { SourceExchange(it.question, answer = it.answer) }
+                        exchanges = turns.map { SourceExchange(it.question, it.steps.map { step -> SourceEvent.Tool(step) }, it.answer) }
                         draft = ""
                         historyError = false
                         historyOpen = false
@@ -384,7 +403,7 @@ internal fun SourceAssistantView(
                                     ToolButton(AllIconsKeys.Actions.Copy, Res.string.sa_copy) { copy(exchange.question) }
                                 }
                             }
-                            Activity(exchange, colors)
+                            Activity(exchange, colors, onOpen)
                             exchange.answer?.let { answer ->
                                 if (answer.contextFull) {
                                     Text(stringResource(Res.string.sa_context_full), color = colors.secondary, fontSize = 12.sp)
@@ -409,7 +428,8 @@ internal fun SourceAssistantView(
                                     }
                                 }
                                 if (answer.cards.isNotEmpty()) {
-                                    val heading = stringResource(Res.string.sa_sheet)
+                                    val title = if (answer.paragraphs.isEmpty()) Res.string.sa_sheet else Res.string.sa_full
+                                    val heading = stringResource(title)
                                     val ending = stringResource(Res.string.sa_conclusion)
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Text(
@@ -422,6 +442,13 @@ internal fun SourceAssistantView(
                                         ToolButton(AllIconsKeys.Actions.Copy, Res.string.sa_copy_sheet) {
                                             copy(answer.markdown(exchange.question, ending))
                                         }
+                                    }
+                                    answer.paragraphs.forEach { paragraph ->
+                                        val source = answer.cards.getOrNull(paragraph.id - 1) ?: return@forEach
+                                        SelectionContainer {
+                                            Text(paragraph.text, color = colors.text, fontSize = 15.sp, lineHeight = 24.sp)
+                                        }
+                                        SourceChip(source.title, colors, Book) { onOpen(source) }
                                     }
                                     answer.overview?.let {
                                         SelectionContainer { Text(it, color = colors.text, fontSize = 15.sp, lineHeight = 24.sp) }
@@ -467,6 +494,7 @@ internal fun SourceAssistantView(
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    AnswerSelector(options, ::updateOptions, colors)
                     val hint = stringResource(if (exchanges.isEmpty()) Res.string.sa_hint else Res.string.sa_follow)
                     BasicTextField(
                         value = draft,
@@ -491,9 +519,14 @@ internal fun SourceAssistantView(
                         },
                     )
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        val ready = file != null && runtimeReady
+                        val provider =
+                            when {
+                                options.api -> Res.string.sa_api
+                                file != null && runtimeReady -> Res.string.sa_local_model
+                                else -> Res.string.sa_setup
+                            }
                         SourceChip(
-                            stringResource(if (ready) Res.string.sa_local_model else Res.string.sa_setup),
+                            stringResource(provider),
                             colors,
                             MaterialIconsDisplay_settings,
                         ) { settingsOpen = true }
@@ -640,6 +673,7 @@ internal fun List<SourceEvent>.toolUpdate(item: SourceStep): List<SourceEvent> {
 private fun Activity(
     exchange: SourceExchange,
     colors: SourcePalette,
+    onOpen: (SourceCard) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val busy = exchange.answer == null
@@ -673,7 +707,7 @@ private fun Activity(
             Column(Modifier.fillMaxWidth().then(viewport), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 events.forEach { event ->
                     when (event) {
-                        is SourceEvent.Tool -> StepRow(event.step, colors)
+                        is SourceEvent.Tool -> StepRow(event.step, colors, onOpen)
                         is SourceEvent.Thought ->
                             if (event.text.isNotBlank()) {
                                 SelectionContainer {
@@ -691,17 +725,23 @@ private fun Activity(
 private fun StepRow(
     step: SourceStep,
     colors: SourcePalette,
+    onOpen: (SourceCard) -> Unit,
 ) {
     val mode = step.mode?.let { stringResource(it.resource) }
     val scope = step.scope?.displayName()
-    val count = step.count?.let { stringResource(Res.string.sa_match_count, it) }
+    var expanded by remember(step.action, step.query) { mutableStateOf(false) }
+    val count =
+        step.count?.let {
+            stringResource(if (step.action == SourceAction.REVIEW) Res.string.sa_match_count else Res.string.sa_results, it)
+        }
+    val available = step.count != null || step.results.isNotEmpty()
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 2.dp),
+        Modifier.fillMaxWidth().clickable(enabled = available) { expanded = !expanded }.padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(step.action.icon, null, Modifier.size(15.dp), tint = colors.accent)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 listOfNotNull(stringResource(step.action.resource), mode, scope, count).joinToString(" · "),
                 color = colors.text,
@@ -710,6 +750,43 @@ private fun StepRow(
             )
             if (step.query.isNotBlank()) {
                 Text(step.query, color = colors.secondary, fontSize = 12.sp)
+            }
+        }
+        if (available) {
+            Icon(if (expanded) AllIconsKeys.General.ChevronUp else AllIconsKeys.General.ChevronDown, null, Modifier.size(14.dp))
+        }
+    }
+    if (expanded) {
+        Column(
+            Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(8.dp)).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            if (step.results.isEmpty()) Text(stringResource(Res.string.sa_no_results), color = colors.secondary, fontSize = 12.sp)
+            if (step.action == SourceAction.REVIEW || step.action == SourceAction.WRITE) {
+                Text(stringResource(Res.string.sa_inspected), color = colors.secondary, fontSize = 12.sp)
+            }
+            step.results.forEachIndexed { index, card ->
+                val marked = if (card.lineId in step.selected) stringResource(Res.string.sa_selected) else ""
+                Text(
+                    "${index + 1}. ${card.title} $marked",
+                    Modifier.fillMaxWidth().clickable { onOpen(card) },
+                    color = colors.accent,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                )
+                SelectionContainer {
+                    val body =
+                        when (step.action) {
+                            SourceAction.LINK -> card.link
+                            SourceAction.WRITE -> canonical(card.evidence.orEmpty())
+                            else -> card.excerpt
+                        }
+                    Text(body, color = colors.text, fontSize = 13.sp, lineHeight = 19.sp)
+                }
+            }
+            step.output?.let {
+                Text(stringResource(Res.string.sa_written), color = colors.secondary, fontSize = 12.sp)
+                SelectionContainer { Text(it.ifBlank { stringResource(Res.string.sa_no_evidence) }, color = colors.text) }
             }
         }
     }
@@ -785,6 +862,8 @@ private fun ResultCard(
             if (onExplore != null) {
                 val commentary = stringResource(Res.string.sa_commentaries)
                 val related = stringResource(Res.string.sa_related)
+                val base = stringResource(Res.string.sa_base_text)
+                SourceChip(base, colors, Book) { onExplore(SourceAction.BASE, base) }
                 SourceChip(commentary, colors, Book_2) { onExplore(SourceAction.COMMENTARIES, commentary) }
                 SourceChip(related, colors, Library_books) { onExplore(SourceAction.RELATED, related) }
             }
@@ -806,70 +885,74 @@ private fun ModelOptions(
     canChange: Boolean,
     supportsEngineDownload: Boolean,
     downloadingEngine: Boolean,
+    options: AssistantOptions,
+    update: (AssistantOptions) -> Unit,
+    apiKey: String,
+    onKey: (String) -> Unit,
     onSelect: (Path) -> Unit,
     onBrowse: () -> Unit,
     onRuntime: () -> Unit,
     onEngineDownload: () -> Unit,
     onDownload: () -> Unit,
 ) {
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding =
-            androidx.compose.foundation.layout
-                .PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Text(stringResource(Res.string.sa_models), color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        }
-        item {
-            Text(
-                selected?.fileName?.toString() ?: stringResource(Res.string.sa_no_model),
-                Modifier.fillMaxWidth().background(colors.tint, RoundedCornerShape(10.dp)).padding(11.dp),
-                color = colors.text,
-                fontSize = 13.sp,
-            )
-        }
-        item {
-            OutlinedButton(onClick = onBrowse, enabled = canChange && !downloading) { Text(stringResource(Res.string.sa_choose_model)) }
-        }
-        if (models.any { it != selected }) {
-            item { Text(stringResource(Res.string.sa_detected), color = colors.secondary, fontSize = 12.sp) }
-            items(models.filter { it != selected }) { path ->
-                OutlinedButton(onClick = { onSelect(path) }, enabled = canChange && !downloading) {
-                    Text(path.fileName.toString(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        AssistantSettings(colors, options, update, apiKey, onKey, !downloading && !downloadingEngine) {
+            val shape = RoundedCornerShape(8.dp)
+            var choosing by remember { mutableStateOf(false) }
+            val alternatives = models.filter { it != selected }
+            Column(
+                Modifier.fillMaxWidth().background(colors.tint, shape).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    selected?.fileName?.toString() ?: stringResource(Res.string.sa_no_file),
+                    color = colors.text,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                )
+                if (alternatives.isNotEmpty()) {
+                    SourceChip(stringResource(Res.string.sa_detected), colors, selected = choosing) { choosing = !choosing }
+                    if (choosing) {
+                        alternatives.forEach { path ->
+                            Text(
+                                path.fileName.toString(),
+                                Modifier.fillMaxWidth().clickable(enabled = canChange && !downloading) {
+                                    onSelect(path)
+                                    choosing = false
+                                }.padding(6.dp),
+                                color = colors.accent,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
                 }
             }
-        }
-        item {
-            DefaultButton(onClick = onDownload, enabled = canChange) {
+            OutlinedButton(onClick = onBrowse, enabled = canChange && !downloading, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(Res.string.sa_choose_model))
+            }
+            DefaultButton(onClick = onDownload, enabled = canChange, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(if (downloading) Res.string.sa_cancel else Res.string.sa_download))
             }
-        }
-        if (downloading) {
-            item {
+            if (downloading) {
                 val amount by animateFloatAsState(progress ?: 0f)
                 Box(Modifier.fillMaxWidth().height(4.dp).background(colors.tint, CircleShape)) {
                     Box(Modifier.fillMaxWidth(amount.coerceIn(0f, 1f)).height(4.dp).background(colors.accent, CircleShape))
                 }
             }
-        }
-        if (!runtimeReady) {
-            item {
-                Text(stringResource(Res.string.sa_runtime_missing), color = colors.secondary, fontSize = 13.sp, lineHeight = 20.sp)
-            }
-            if (supportsEngineDownload) {
-                item {
-                    OutlinedButton(onClick = onEngineDownload, enabled = canChange) {
-                        Text(stringResource(if (downloadingEngine) Res.string.sa_cancel else Res.string.sa_install_engine))
-                    }
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
+            SettingsHeading(Res.string.sa_engine, colors)
+            val state = if (runtimeReady) Res.string.sa_installed else Res.string.sa_runtime_missing
+            Text(stringResource(state), color = colors.secondary, fontSize = 13.sp, lineHeight = 20.sp)
+            if (!runtimeReady && supportsEngineDownload) {
+                OutlinedButton(onClick = onEngineDownload, enabled = canChange, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(if (downloadingEngine) Res.string.sa_cancel else Res.string.sa_install_engine))
                 }
             }
+            OutlinedButton(onClick = onRuntime, enabled = canChange && !downloadingEngine, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(Res.string.sa_choose_runtime))
+            }
+            if (error) Text(stringResource(Res.string.sa_model_file_error), color = colors.text, fontSize = 13.sp)
         }
-        item {
-            OutlinedButton(onClick = onRuntime, enabled = canChange) { Text(stringResource(Res.string.sa_choose_runtime)) }
-        }
-        if (error) item { Text(stringResource(Res.string.sa_model_file_error), color = colors.text, fontSize = 13.sp) }
     }
 }
 
@@ -938,6 +1021,7 @@ private val SourceAction.resource: StringResource
             SourceAction.LINK -> Res.string.sa_link
             SourceAction.READ -> Res.string.sa_read
             SourceAction.COMMENTARIES -> Res.string.sa_commentaries
+            SourceAction.BASE -> Res.string.sa_base_text
             SourceAction.RELATED -> Res.string.sa_related
             SourceAction.WRITE -> Res.string.sa_write
             SourceAction.REVIEW -> Res.string.sa_review
@@ -952,6 +1036,7 @@ private val SourceAction.icon: ImageVector
             SourceAction.LINK -> Link
             SourceAction.READ -> Book
             SourceAction.COMMENTARIES -> Book_2
+            SourceAction.BASE -> Book
             SourceAction.RELATED -> Library_books
             SourceAction.WRITE -> MaterialSymbolsMagicButton
             SourceAction.REVIEW -> Filter
@@ -975,6 +1060,10 @@ internal fun SourceAnswer.markdown(
 ): String =
     buildString {
         appendLine("# $question")
+        for (paragraph in paragraphs) {
+            val source = cards.getOrNull(paragraph.id - 1) ?: continue
+            appendLine("\n${paragraph.text} [${source.title}](${source.link})")
+        }
         overview?.let { appendLine("\n$it") }
         for (source in cards) {
             appendLine("\n## [${source.title}](${source.link})")

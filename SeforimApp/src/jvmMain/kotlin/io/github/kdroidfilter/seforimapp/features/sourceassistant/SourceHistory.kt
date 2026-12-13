@@ -15,6 +15,7 @@ import kotlin.streams.toList
 internal data class SavedTurn(
     val question: String,
     val answer: SourceAnswer,
+    val steps: List<SourceStep> = emptyList(),
 )
 
 internal data class SavedChat(

@@ -85,7 +85,12 @@ class SourceAssistantTest {
             val id = java.util.UUID.randomUUID()
             try {
                 val card = SourceCard(1, 2, "אבות", "בן שלש עשרה למצוות")
-                val turn = SavedTurn("מתי?", SourceAnswer(listOf(card), conclusion = "סיכום", repetitionStopped = true))
+                val turn =
+                    SavedTurn(
+                        "מתי?",
+                        SourceAnswer(listOf(card), conclusion = "סיכום", repetitionStopped = true),
+                        listOf(SourceStep(SourceAction.SEARCH, "אבות", SearchMode.SMART, SourceScope(), 1, listOf(card))),
+                    )
                 history.save(id, listOf(turn))
                 history.save(id, listOf(turn, turn))
                 assertEquals(id, history.list().single().id)
@@ -131,12 +136,24 @@ class SourceAssistantTest {
         }
 
     @Test
+    fun separateParallelQuantitiesBeforeWriting() {
+        val quote = "בן חמש שנים למקרא בן עשר למשנה בן שלש עשרה למצוות"
+        val evidence = focusEvidence(quote, "מהו גיל בר מצווה?", listOf("שלש עשרה למצוות"))
+        assertEquals("בן שלש עשרה למצוות", evidence)
+        assertEquals(quote, focusEvidence(quote, "אילו גילאים נזכרו?", emptyList()))
+        assertNull(supportedText(evidence, "בן חמש שנים למקרא ובן שלוש עשרה למצוות"))
+        assertEquals("בן שלוש עשרה למצוות", supportedText(evidence, "בן שלוש עשרה למצוות"))
+    }
+
+    @Test
     fun researchAgainstLocalModel() {
         if (System.getenv("ZAYIT_TEST_LOCAL_MODEL") != "1") return
         val runtime = LocalSourceModel(PreferencesSettings(Preferences.userRoot().node("zayit-assistant-smoke")))
         try {
             val calls = mutableListOf<ResearchCall>()
-            val research = SourceResearch(runtime, requireNotNull(runtime.discoverModel()), {}, {})
+            val file = requireNotNull(runtime.discoverModel())
+            val backend = AssistantModel { prompt, data, schema -> runtime.decide(file, prompt, data, schema).answer }
+            val research = SourceResearch(backend, {})
             val answer =
                 runBlocking {
                     research.run("מה המקור לגיל בר מצווה?", emptyList(), null, emptyList(), null) { call ->
@@ -156,6 +173,8 @@ class SourceAssistantTest {
             println("Research tools: ${calls.map { it.query }}, refs: ${answer.cards.map { it.title }}, overview: ${answer.overview}")
             assertTrue(calls.map { it.query }.distinct().size > 1)
             assertEquals(listOf(1L), answer.cards.map { it.lineId })
+            assertFalse("חמש" in answer.overview.orEmpty())
+            assertFalse("למשנה" in answer.overview.orEmpty())
         } finally {
             runtime.dispose()
         }

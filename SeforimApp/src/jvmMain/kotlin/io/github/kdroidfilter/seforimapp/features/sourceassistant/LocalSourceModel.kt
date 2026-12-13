@@ -637,7 +637,7 @@ internal class LocalSourceModel(
     }
 }
 
-private suspend fun <T> java.util.concurrent.CompletableFuture<T>.awaitResult(): T =
+internal suspend fun <T> java.util.concurrent.CompletableFuture<T>.awaitResult(): T =
     suspendCancellableCoroutine { continuation ->
         whenComplete { result, failure ->
             if (failure == null) continuation.resume(result) else continuation.resumeWithException(failure)
@@ -703,6 +703,7 @@ internal suspend fun readCompletion(
     var last = ""
     var started = false
     while (true) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         val line = reader.readLine() ?: break
         if (!line.startsWith("data:")) continue
         val payload = line.removePrefix("data:").trim()
@@ -738,7 +739,7 @@ internal suspend fun readCompletion(
             last = visible
         }
     }
-    val answer = Json.parseToJsonElement(content.toString().substringAfterLast("</think>").trim()).jsonObject
+    val answer = parseDecision(content.toString())
     return ModelDecision(answer, last.takeIf(String::isNotEmpty))
 }
 

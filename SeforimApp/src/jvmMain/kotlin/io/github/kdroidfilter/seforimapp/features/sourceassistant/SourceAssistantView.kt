@@ -26,11 +26,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,10 +89,10 @@ import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.IconActionButton
 import org.jetbrains.jewel.ui.component.OutlinedButton
+import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
-import org.jetbrains.jewel.ui.component.Text
 import seforimapp.seforimapp.generated.resources.*
 import java.awt.FileDialog
 import java.awt.Frame
@@ -153,56 +154,69 @@ internal fun SourceAssistantView(
     val listState = rememberLazyListState()
     val copy = rememberCopyToClipboard()
     val theme = JewelTheme.globalColors
-    val colors = SourcePalette(
-        theme.panelBackground,
-        theme.outlines.focused,
-        theme.text.normal,
-        theme.text.normal.copy(alpha = 0.72f),
-        theme.borders.normal.copy(alpha = 0.65f),
-    )
+    val colors =
+        SourcePalette(
+            theme.panelBackground,
+            theme.outlines.focused,
+            theme.text.normal,
+            theme.text.normal.copy(alpha = 0.72f),
+            theme.borders.normal.copy(alpha = 0.65f),
+        )
 
-    fun launchRequest(request: String = draft, explore: Pair<SourceAction, SourceCard>? = null) {
+    fun launchRequest(
+        request: String = draft,
+        explore: Pair<SourceAction, SourceCard>? = null,
+    ) {
         if (work != null || request.isBlank()) return
         val text = request.trim()
         val last = exchanges.lastOrNull { !it.answer?.cards.isNullOrEmpty() }
         val entry = exchanges.size
         exchanges = exchanges + SourceExchange(text)
         draft = ""
-        work = coroutine.launch {
-            val answer = try {
-                assistant.answer(
-                    text, contextScopes, file.takeIf { runtimeReady }, anchor,
-                    last?.answer?.cards.orEmpty(), last?.question, explore,
-                    onThinking = { text ->
-                        withContext(Dispatchers.Main) {
-                            exchanges = exchanges.updated(entry) {
-                                it.copy(timeline = it.timeline.thinkingUpdate(text))
+        work =
+            coroutine.launch {
+                val answer =
+                    try {
+                        assistant.answer(
+                            text,
+                            contextScopes,
+                            file.takeIf { runtimeReady },
+                            anchor,
+                            last?.answer?.cards.orEmpty(),
+                            last?.question,
+                            explore,
+                            onThinking = { text ->
+                                withContext(Dispatchers.Main) {
+                                    exchanges =
+                                        exchanges.updated(entry) {
+                                            it.copy(timeline = it.timeline.thinkingUpdate(text))
+                                        }
+                                }
+                            },
+                        ) { item ->
+                            withContext(Dispatchers.Main) {
+                                exchanges =
+                                    exchanges.updated(entry) {
+                                        it.copy(timeline = it.timeline.toolUpdate(item))
+                                    }
                             }
                         }
-                    },
-                ) { item ->
-                    withContext(Dispatchers.Main) {
-                        exchanges = exchanges.updated(entry) {
-                            it.copy(timeline = it.timeline.toolUpdate(item))
-                        }
+                    } catch (_: CancellationException) {
+                        SourceAnswer(status = SourceStatus.CANCELLED)
+                    } catch (failure: Exception) {
+                        System.err.println("Source assistant: ${failure.message}")
+                        SourceAnswer(status = SourceStatus.MODEL_ERROR)
+                    }
+                exchanges = exchanges.updated(entry) { it.copy(answer = answer) }
+                val turns = exchanges.mapNotNull { exchange -> exchange.answer?.let { SavedTurn(exchange.question, it) } }
+                val id = chatId
+                if (turns.isNotEmpty()) {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        historyError = runCatching { history.save(id, turns) }.isFailure
                     }
                 }
-            } catch (_: CancellationException) {
-                SourceAnswer(status = SourceStatus.CANCELLED)
-            } catch (failure: Exception) {
-                System.err.println("Source assistant: ${failure.message}")
-                SourceAnswer(status = SourceStatus.MODEL_ERROR)
+                work = null
             }
-            exchanges = exchanges.updated(entry) { it.copy(answer = answer) }
-            val turns = exchanges.mapNotNull { exchange -> exchange.answer?.let { SavedTurn(exchange.question, it) } }
-            val id = chatId
-            if (turns.isNotEmpty()) {
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    historyError = runCatching { history.save(id, turns) }.isFailure
-                }
-            }
-            work = null
-        }
     }
 
     fun selectModel(path: Path) {
@@ -237,11 +251,36 @@ internal fun SourceAssistantView(
                 val chooseTitle = stringResource(Res.string.sa_choose_model)
                 val runtimeTitle = stringResource(Res.string.sa_choose_runtime)
                 ModelOptions(
-                    colors, file, foundModels, runtimeReady, modelError, download != null, progress, work == null,
+                    colors,
+                    file,
+                    foundModels,
+                    runtimeReady,
+                    modelError,
+                    download != null,
+                    progress,
+                    work == null,
                     supportsEngineDownload = runtime.canDownloadRuntime,
                     downloadingEngine = engineDownload != null,
                     onSelect = ::selectModel,
-                    onBrowse = { pickFile(chooseTitle, "*.gguf")?.let(::selectModel) },
+                    onBrowse = {
+                        pickFile(chooseTitle, "*.*")?.let { selected ->
+                            progress = null
+                            modelError = false
+                            download =
+                                coroutine.launch {
+                                    try {
+                                        selectModel(runtime.importModel(selected))
+                                        foundModels = withContext(Dispatchers.IO) { runtime.knownModels() }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        modelError = true
+                                    } finally {
+                                        download = null
+                                    }
+                                }
+                        }
+                    },
                     onRuntime = {
                         pickFile(runtimeTitle, "llama-server*")?.let {
                             runtime.chooseRuntime(it)
@@ -253,38 +292,40 @@ internal fun SourceAssistantView(
                             engineDownload?.cancel()
                         } else {
                             modelError = false
-                            engineDownload = coroutine.launch {
-                                try {
-                                    runtime.downloadRuntime()
-                                    runtimeReady = withContext(Dispatchers.IO) { runtime.hasRuntime() }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    modelError = true
-                                } finally {
-                                    engineDownload = null
+                            engineDownload =
+                                coroutine.launch {
+                                    try {
+                                        runtime.downloadRuntime()
+                                        runtimeReady = withContext(Dispatchers.IO) { runtime.hasRuntime() }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        modelError = true
+                                    } finally {
+                                        engineDownload = null
+                                    }
                                 }
-                            }
                         }
                     },
                     onDownload = {
                         if (download == null) {
                             progress = null
                             modelError = false
-                            download = coroutine.launch {
-                                try {
-                                    val path = runtime.downloadModel { progress = it }
-                                    selectModel(path)
-                                    foundModels = withContext(Dispatchers.IO) { runtime.knownModels() }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    modelError = true
-                                } finally {
-                                    download = null
-                                    progress = null
+                            download =
+                                coroutine.launch {
+                                    try {
+                                        val path = runtime.downloadModel { progress = it }
+                                        selectModel(path)
+                                        foundModels = withContext(Dispatchers.IO) { runtime.knownModels() }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        modelError = true
+                                    } finally {
+                                        download = null
+                                        progress = null
+                                    }
                                 }
-                            }
                         } else {
                             download?.cancel()
                         }
@@ -292,7 +333,9 @@ internal fun SourceAssistantView(
                 )
             } else if (historyOpen) {
                 HistoryView(
-                    history, colors, onBack = { historyOpen = false },
+                    history,
+                    colors,
+                    onBack = { historyOpen = false },
                     onOpen = { id, turns ->
                         chatId = id
                         exchanges = turns.map { SourceExchange(it.question, answer = it.answer) }
@@ -313,7 +356,9 @@ internal fun SourceAssistantView(
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     state = listState,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+                    contentPadding =
+                        androidx.compose.foundation.layout
+                            .PaddingValues(14.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     if (exchanges.isEmpty()) {
@@ -323,9 +368,14 @@ internal fun SourceAssistantView(
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
                                 exchange.question,
-                                Modifier.align(Alignment.Start).clip(RoundedCornerShape(15.dp, 4.dp, 15.dp, 15.dp))
-                                    .background(colors.tint).padding(horizontal = 14.dp, vertical = 10.dp),
-                                color = colors.text, fontSize = 14.sp, lineHeight = 21.sp,
+                                Modifier
+                                    .align(Alignment.Start)
+                                    .clip(RoundedCornerShape(15.dp, 4.dp, 15.dp, 15.dp))
+                                    .background(colors.tint)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                color = colors.text,
+                                fontSize = 14.sp,
+                                lineHeight = 21.sp,
                             )
                             if (work == null) {
                                 Row(Modifier.align(Alignment.Start), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -348,7 +398,9 @@ internal fun SourceAssistantView(
                                     Text(
                                         stringResource(status.resource),
                                         Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(12.dp)).padding(12.dp),
-                                        color = colors.secondary, fontSize = 13.sp, lineHeight = 20.sp,
+                                        color = colors.secondary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 20.sp,
                                     )
                                     if (status == SourceStatus.MODEL_REQUIRED || status == SourceStatus.MODEL_ERROR) {
                                         SourceChip(stringResource(Res.string.sa_models), colors, MaterialIconsDisplay_settings) {
@@ -360,7 +412,13 @@ internal fun SourceAssistantView(
                                     val heading = stringResource(Res.string.sa_sheet)
                                     val ending = stringResource(Res.string.sa_conclusion)
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(heading, Modifier.weight(1f), color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            heading,
+                                            Modifier.weight(1f),
+                                            color = colors.text,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
                                         ToolButton(AllIconsKeys.Actions.Copy, Res.string.sa_copy_sheet) {
                                             copy(answer.markdown(exchange.question, ending))
                                         }
@@ -371,16 +429,22 @@ internal fun SourceAssistantView(
                                 }
                                 answer.cards.forEachIndexed { index, card ->
                                     ResultCard(
-                                        card, answer.showLink, copied == card.link, colors,
+                                        card,
+                                        answer.showLink,
+                                        copied == card.link,
+                                        colors,
                                         primary = index == 0 && answer.cards.size > 1,
                                         onOpen = { onOpen(card) },
                                         onCopy = {
                                             copy(card.link)
                                             copied = card.link
                                         },
-                                        onExplore = if (work == null) {
-                                            { action, label -> launchRequest("$label · ${card.title}", action to card) }
-                                        } else null,
+                                        onExplore =
+                                            if (work == null) {
+                                                { action, label -> launchRequest("$label · ${card.title}", action to card) }
+                                            } else {
+                                                null
+                                            },
                                     )
                                 }
                                 answer.conclusion?.let {
@@ -394,22 +458,28 @@ internal fun SourceAssistantView(
                 val shape = RoundedCornerShape(17.dp)
                 var focused by remember { mutableStateOf(false) }
                 Column(
-                    Modifier.fillMaxWidth().padding(12.dp).clip(shape).background(colors.surface)
-                        .border(1.dp, if (focused) colors.accent else colors.border, shape).padding(10.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                        .clip(shape)
+                        .background(colors.surface)
+                        .border(1.dp, if (focused) colors.accent else colors.border, shape)
+                        .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val hint = stringResource(if (exchanges.isEmpty()) Res.string.sa_hint else Res.string.sa_follow)
                     BasicTextField(
                         value = draft,
                         onValueChange = { draft = it.take(400) },
-                        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.padding(5.dp).onPreviewKeyEvent {
-                            if (it.key == Key.Enter && it.type == KeyEventType.KeyDown && !it.isShiftPressed) {
-                                launchRequest()
-                                true
-                            } else {
-                                false
-                            }
-                        },
+                        modifier =
+                            Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.padding(5.dp).onPreviewKeyEvent {
+                                if (it.key == Key.Enter && it.type == KeyEventType.KeyDown && !it.isShiftPressed) {
+                                    launchRequest()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                         textStyle = TextStyle(color = colors.text, fontSize = 14.sp, lineHeight = 21.sp),
                         cursorBrush = SolidColor(colors.accent),
                         maxLines = 4,
@@ -424,7 +494,8 @@ internal fun SourceAssistantView(
                         val ready = file != null && runtimeReady
                         SourceChip(
                             stringResource(if (ready) Res.string.sa_local_model else Res.string.sa_setup),
-                            colors, MaterialIconsDisplay_settings,
+                            colors,
+                            MaterialIconsDisplay_settings,
                         ) { settingsOpen = true }
                         if (work == null) {
                             ToolButton(AllIconsKeys.Vcs.History, Res.string.sa_history) { historyOpen = true }
@@ -437,7 +508,10 @@ internal fun SourceAssistantView(
                         val enabled = busy || draft.isNotBlank()
                         val label = stringResource(if (busy) Res.string.sa_cancel else Res.string.sa_send)
                         Box(
-                            Modifier.size(32.dp).clip(CircleShape).background(if (enabled) colors.accent else colors.tint)
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(if (enabled) colors.accent else colors.tint)
                                 .clickable(enabled = enabled, onClickLabel = label) {
                                     if (busy) work?.cancel() else launchRequest()
                                 },
@@ -447,7 +521,12 @@ internal fun SourceAssistantView(
                                 val ink = if (enabled) Color.White else colors.secondary
                                 val u = size.width / 16
                                 if (busy) {
-                                    drawRect(ink, Offset(3 * u, 3 * u), androidx.compose.ui.geometry.Size(10 * u, 10 * u))
+                                    drawRect(
+                                        ink,
+                                        Offset(3 * u, 3 * u),
+                                        androidx.compose.ui.geometry
+                                            .Size(10 * u, 10 * u),
+                                    )
                                 } else {
                                     val tip = Offset(8 * u, 2 * u)
                                     drawLine(ink, Offset(8 * u, 14 * u), tip, 2 * u)
@@ -465,7 +544,11 @@ internal fun SourceAssistantView(
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ToolButton(key: IconKey, resource: StringResource, onClick: () -> Unit) {
+private fun ToolButton(
+    key: IconKey,
+    resource: StringResource,
+    onClick: () -> Unit,
+) {
     val label = stringResource(resource)
     Tooltip({ Text(label) }) {
         IconActionButton(key = key, onClick = onClick, contentDescription = label)
@@ -473,7 +556,11 @@ private fun ToolButton(key: IconKey, resource: StringResource, onClick: () -> Un
 }
 
 @Composable
-private fun WelcomeCard(colors: SourcePalette, reference: String?, onExample: (String) -> Unit) {
+private fun WelcomeCard(
+    colors: SourcePalette,
+    reference: String?,
+    onExample: (String) -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth().padding(top = 36.dp, start = 5.dp, end = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -488,20 +575,30 @@ private fun WelcomeCard(colors: SourcePalette, reference: String?, onExample: (S
         Text(stringResource(Res.string.sa_welcome), color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         Text(stringResource(Res.string.sa_description), color = colors.secondary, fontSize = 13.sp)
         Spacer(Modifier.height(14.dp))
-        val examples = listOf(
-            Manage_search to stringResource(Res.string.sa_example_topic),
-            Book_2 to if (reference.isNullOrBlank()) stringResource(Res.string.sa_example_commentary)
-                else stringResource(Res.string.sa_here, reference),
-            Link to stringResource(Res.string.sa_example_link),
-        )
+        val examples =
+            listOf(
+                Manage_search to stringResource(Res.string.sa_example_topic),
+                Book_2 to
+                    if (reference.isNullOrBlank()) {
+                        stringResource(Res.string.sa_example_commentary)
+                    } else {
+                        stringResource(Res.string.sa_here, reference)
+                    },
+                Link to stringResource(Res.string.sa_example_link),
+            )
         for ((icon, example) in examples) {
             val shape = RoundedCornerShape(12.dp)
             val interaction = remember { MutableInteractionSource() }
             val hovered by interaction.collectIsHoveredAsState()
             Row(
-                Modifier.fillMaxWidth().clip(shape).hoverable(interaction).background(if (hovered) colors.tint else colors.surface)
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .hoverable(interaction)
+                    .background(if (hovered) colors.tint else colors.surface)
                     .border(1.dp, if (hovered) colors.accent else colors.border, shape)
-                    .clickable { onExample(example) }.padding(12.dp),
+                    .clickable { onExample(example) }
+                    .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -514,8 +611,13 @@ private fun WelcomeCard(colors: SourcePalette, reference: String?, onExample: (S
 }
 
 internal sealed interface SourceEvent {
-    data class Thought(val text: String) : SourceEvent
-    data class Tool(val step: SourceStep) : SourceEvent
+    data class Thought(
+        val text: String,
+    ) : SourceEvent
+
+    data class Tool(
+        val step: SourceStep,
+    ) : SourceEvent
 }
 
 internal fun List<SourceEvent>.thinkingUpdate(text: String): List<SourceEvent> {
@@ -525,16 +627,20 @@ internal fun List<SourceEvent>.thinkingUpdate(text: String): List<SourceEvent> {
 
 internal fun List<SourceEvent>.toolUpdate(item: SourceStep): List<SourceEvent> {
     if (item.count != null) {
-        val index = indexOfLast {
-            it is SourceEvent.Tool && it.step.action == item.action && it.step.query == item.query && it.step.count == null
-        }
+        val index =
+            indexOfLast {
+                it is SourceEvent.Tool && it.step.action == item.action && it.step.query == item.query && it.step.count == null
+            }
         if (index >= 0) return toMutableList().also { it[index] = SourceEvent.Tool(item) }
     }
     return this + SourceEvent.Tool(item)
 }
 
 @Composable
-private fun Activity(exchange: SourceExchange, colors: SourcePalette) {
+private fun Activity(
+    exchange: SourceExchange,
+    colors: SourcePalette,
+) {
     var expanded by remember { mutableStateOf(false) }
     val busy = exchange.answer == null
     val events = exchange.timeline
@@ -556,17 +662,24 @@ private fun Activity(exchange: SourceExchange, colors: SourcePalette) {
         }
         if (expanded || busy) {
             if (expanded) Text(stringResource(Res.string.sa_draft_warning), color = colors.secondary, fontSize = 11.sp)
-            val viewport = if (expanded) Modifier else Modifier.heightIn(max = 130.dp)
-                .verticalScroll(rememberScrollState(), enabled = false, reverseScrolling = true)
+            val viewport =
+                if (expanded) {
+                    Modifier
+                } else {
+                    Modifier
+                        .heightIn(max = 130.dp)
+                        .verticalScroll(rememberScrollState(), enabled = false, reverseScrolling = true)
+                }
             Column(Modifier.fillMaxWidth().then(viewport), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 events.forEach { event ->
                     when (event) {
                         is SourceEvent.Tool -> StepRow(event.step, colors)
-                        is SourceEvent.Thought -> if (event.text.isNotBlank()) {
-                            SelectionContainer {
-                                Text(event.text, color = colors.secondary, fontSize = 13.sp, lineHeight = 20.sp)
+                        is SourceEvent.Thought ->
+                            if (event.text.isNotBlank()) {
+                                SelectionContainer {
+                                    Text(event.text, color = colors.secondary, fontSize = 13.sp, lineHeight = 20.sp)
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -575,7 +688,10 @@ private fun Activity(exchange: SourceExchange, colors: SourcePalette) {
 }
 
 @Composable
-private fun StepRow(step: SourceStep, colors: SourcePalette) {
+private fun StepRow(
+    step: SourceStep,
+    colors: SourcePalette,
+) {
     val mode = step.mode?.let { stringResource(it.resource) }
     val scope = step.scope?.displayName()
     val count = step.count?.let { stringResource(Res.string.sa_match_count, it) }
@@ -588,7 +704,9 @@ private fun StepRow(step: SourceStep, colors: SourcePalette) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 listOfNotNull(stringResource(step.action.resource), mode, scope, count).joinToString(" · "),
-                color = colors.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                color = colors.text,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
             )
             if (step.query.isNotBlank()) {
                 Text(step.query, color = colors.secondary, fontSize = 12.sp)
@@ -613,10 +731,11 @@ private fun ResultCard(
     var clipped by remember(card.link) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (primary || card.foundation) {
-            val labels = listOfNotNull(
-                stringResource(Res.string.sa_primary).takeIf { primary },
-                stringResource(Res.string.sa_foundation).takeIf { card.foundation },
-            )
+            val labels =
+                listOfNotNull(
+                    stringResource(Res.string.sa_primary).takeIf { primary },
+                    stringResource(Res.string.sa_foundation).takeIf { card.foundation },
+                )
             Text(labels.joinToString(" · "), color = colors.secondary, fontSize = 12.sp)
         }
         card.summary?.let {
@@ -639,15 +758,20 @@ private fun ResultCard(
                 SelectionContainer {
                     Text(
                         if (expanded) card.excerpt else card.evidence ?: card.excerpt,
-                        color = colors.text, fontSize = 15.sp, lineHeight = 24.sp,
-                        maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                        color = colors.text,
+                        fontSize = 15.sp,
+                        lineHeight = 24.sp,
+                        maxLines = if (expanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
                         onTextLayout = { if (!expanded) clipped = it.hasVisualOverflow },
                     )
                 }
                 if (clipped || card.evidence != null && card.excerpt != card.evidence) {
                     Text(
                         stringResource(if (expanded) Res.string.sa_less else Res.string.sa_more),
-                        Modifier.clickable { expanded = !expanded }, color = colors.accent, fontSize = 12.sp,
+                        Modifier.clickable { expanded = !expanded },
+                        color = colors.accent,
+                        fontSize = 12.sp,
                     )
                 }
             }
@@ -690,7 +814,9 @@ private fun ModelOptions(
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+        contentPadding =
+            androidx.compose.foundation.layout
+                .PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
@@ -700,7 +826,8 @@ private fun ModelOptions(
             Text(
                 selected?.fileName?.toString() ?: stringResource(Res.string.sa_no_model),
                 Modifier.fillMaxWidth().background(colors.tint, RoundedCornerShape(10.dp)).padding(11.dp),
-                color = colors.text, fontSize = 13.sp,
+                color = colors.text,
+                fontSize = 13.sp,
             )
         }
         item {
@@ -731,9 +858,11 @@ private fun ModelOptions(
             item {
                 Text(stringResource(Res.string.sa_runtime_missing), color = colors.secondary, fontSize = 13.sp, lineHeight = 20.sp)
             }
-            if (supportsEngineDownload) item {
-                OutlinedButton(onClick = onEngineDownload, enabled = canChange) {
-                    Text(stringResource(if (downloadingEngine) Res.string.sa_cancel else Res.string.sa_install_engine))
+            if (supportsEngineDownload) {
+                item {
+                    OutlinedButton(onClick = onEngineDownload, enabled = canChange) {
+                        Text(stringResource(if (downloadingEngine) Res.string.sa_cancel else Res.string.sa_install_engine))
+                    }
                 }
             }
         }
@@ -745,13 +874,23 @@ private fun ModelOptions(
 }
 
 @Composable
-private fun SourceChip(label: String, colors: SourcePalette, icon: ImageVector? = null, selected: Boolean = false, onClick: () -> Unit) {
+private fun SourceChip(
+    label: String,
+    colors: SourcePalette,
+    icon: ImageVector? = null,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(6.dp)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     Row(
-        Modifier.clip(shape).hoverable(interaction).background(if (selected || hovered) colors.tint else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 5.dp),
+        Modifier
+            .clip(shape)
+            .hoverable(interaction)
+            .background(if (selected || hovered) colors.tint else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -760,7 +899,10 @@ private fun SourceChip(label: String, colors: SourcePalette, icon: ImageVector? 
     }
 }
 
-private fun pickFile(title: String, pattern: String): Path? =
+private fun pickFile(
+    title: String,
+    pattern: String,
+): Path? =
     FileDialog(null as Frame?, title, FileDialog.LOAD).run {
         try {
             file = pattern
@@ -771,68 +913,76 @@ private fun pickFile(title: String, pattern: String): Path? =
         }
     }
 
-private fun List<SourceExchange>.updated(index: Int, update: (SourceExchange) -> SourceExchange): List<SourceExchange> =
-    if (index !in indices) this else toMutableList().also { it[index] = update(it[index]) }
+private fun List<SourceExchange>.updated(
+    index: Int,
+    update: (SourceExchange) -> SourceExchange,
+): List<SourceExchange> = if (index !in indices) this else toMutableList().also { it[index] = update(it[index]) }
 
 @Composable
-private fun SourceScope.displayName(): String =
-    label ?: stringResource(if (baseOnly) Res.string.sa_base else Res.string.sa_all)
+private fun SourceScope.displayName(): String = label ?: stringResource(if (baseOnly) Res.string.sa_base else Res.string.sa_all)
 
 private val SearchMode.resource: StringResource
-    get() = when (this) {
-        SearchMode.EXACT -> Res.string.sa_exact
-        SearchMode.FLEXIBLE -> Res.string.sa_flexible
-        SearchMode.SMART -> Res.string.sa_smart
-    }
+    get() =
+        when (this) {
+            SearchMode.EXACT -> Res.string.sa_exact
+            SearchMode.FLEXIBLE -> Res.string.sa_flexible
+            SearchMode.SMART -> Res.string.sa_smart
+        }
 
 private val SourceAction.resource: StringResource
-    get() = when (this) {
-        SourceAction.ASK -> Res.string.sa_ask
-        SourceAction.SEARCH -> Res.string.sa_search
-        SourceAction.LOCATE -> Res.string.sa_locate
-        SourceAction.LINK -> Res.string.sa_link
-        SourceAction.READ -> Res.string.sa_read
-        SourceAction.COMMENTARIES -> Res.string.sa_commentaries
-        SourceAction.RELATED -> Res.string.sa_related
-        SourceAction.WRITE -> Res.string.sa_write
-        SourceAction.REVIEW -> Res.string.sa_review
-    }
+    get() =
+        when (this) {
+            SourceAction.ASK -> Res.string.sa_ask
+            SourceAction.SEARCH -> Res.string.sa_search
+            SourceAction.LOCATE -> Res.string.sa_locate
+            SourceAction.LINK -> Res.string.sa_link
+            SourceAction.READ -> Res.string.sa_read
+            SourceAction.COMMENTARIES -> Res.string.sa_commentaries
+            SourceAction.RELATED -> Res.string.sa_related
+            SourceAction.WRITE -> Res.string.sa_write
+            SourceAction.REVIEW -> Res.string.sa_review
+        }
 
 private val SourceAction.icon: ImageVector
-    get() = when (this) {
-        SourceAction.ASK -> MaterialSymbolsMagicButton
-        SourceAction.SEARCH -> Manage_search
-        SourceAction.LOCATE -> Target
-        SourceAction.LINK -> Link
-        SourceAction.READ -> Book
-        SourceAction.COMMENTARIES -> Book_2
-        SourceAction.RELATED -> Library_books
-        SourceAction.WRITE -> MaterialSymbolsMagicButton
-        SourceAction.REVIEW -> Filter
-    }
+    get() =
+        when (this) {
+            SourceAction.ASK -> MaterialSymbolsMagicButton
+            SourceAction.SEARCH -> Manage_search
+            SourceAction.LOCATE -> Target
+            SourceAction.LINK -> Link
+            SourceAction.READ -> Book
+            SourceAction.COMMENTARIES -> Book_2
+            SourceAction.RELATED -> Library_books
+            SourceAction.WRITE -> MaterialSymbolsMagicButton
+            SourceAction.REVIEW -> Filter
+        }
 
 private val SourceStatus.resource: StringResource
-    get() = when (this) {
-        SourceStatus.EMPTY -> Res.string.sa_no_results
-        SourceStatus.DECLINED -> Res.string.sa_scope_only
-        SourceStatus.MODEL_REQUIRED -> Res.string.sa_no_model
-        SourceStatus.MODEL_ERROR -> Res.string.sa_model_error
-        SourceStatus.NO_EVIDENCE -> Res.string.sa_no_evidence
-        SourceStatus.CANCELLED -> Res.string.sa_cancelled
-        SourceStatus.ERROR -> Res.string.sa_error
-    }
+    get() =
+        when (this) {
+            SourceStatus.EMPTY -> Res.string.sa_no_results
+            SourceStatus.DECLINED -> Res.string.sa_scope_only
+            SourceStatus.MODEL_REQUIRED -> Res.string.sa_no_model
+            SourceStatus.MODEL_ERROR -> Res.string.sa_model_error
+            SourceStatus.NO_EVIDENCE -> Res.string.sa_no_evidence
+            SourceStatus.CANCELLED -> Res.string.sa_cancelled
+            SourceStatus.ERROR -> Res.string.sa_error
+        }
 
-
-internal fun SourceAnswer.markdown(question: String, ending: String): String = buildString {
-    appendLine("# $question")
-    overview?.let { appendLine("\n$it") }
-    for (source in cards) {
-        appendLine("\n## [${source.title}](${source.link})")
-        source.summary?.let { appendLine("\n$it") }
-        appendLine("\n> ${source.evidence ?: source.excerpt}")
+internal fun SourceAnswer.markdown(
+    question: String,
+    ending: String,
+): String =
+    buildString {
+        appendLine("# $question")
+        overview?.let { appendLine("\n$it") }
+        for (source in cards) {
+            appendLine("\n## [${source.title}](${source.link})")
+            source.summary?.let { appendLine("\n$it") }
+            appendLine("\n> ${source.evidence ?: source.excerpt}")
+        }
+        conclusion?.let { appendLine("\n## $ending\n\n$it") }
     }
-    conclusion?.let { appendLine("\n## $ending\n\n$it") }
-}
 
 @Composable
 private fun HistoryView(
@@ -846,46 +996,60 @@ private fun HistoryView(
     val scope = rememberCoroutineScope()
     var chats by remember { mutableStateOf<List<SavedChat>?>(null) }
     var confirming by remember { mutableStateOf<UUID?>(null) }
+    val reportError by rememberUpdatedState(onError)
     LaunchedEffect(history) {
-        runCatching { history.list() }.onSuccess { chats = it }.onFailure { onError() }
+        runCatching { history.list() }.onSuccess { chats = it }.onFailure { reportError() }
     }
-    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(Res.string.sa_history), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        SourceChip(stringResource(Res.string.sa_return), colors, onClick = onBack)
-    }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp)) {
-        if (chats?.isEmpty() == true) item { Text(stringResource(Res.string.sa_history_empty), color = colors.secondary) }
-        items(chats.orEmpty(), key = { it.id.toString() }) { chat ->
-            Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable {
-                        scope.launch {
-                            runCatching { history.load(chat.id) }.onSuccess { onOpen(chat.id, it) }.onFailure { onError() }
-                        }
-                    }.padding(8.dp),
-                ) {
-                    Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.text)
-                    Text(
-                        java.text.DateFormat.getDateTimeInstance(3, 3).format(java.util.Date(chat.modified)),
-                        color = colors.secondary, fontSize = 11.sp,
-                    )
-                }
-                if (confirming == chat.id) {
-                    SourceChip(stringResource(Res.string.sa_delete_confirm), colors) {
-                        scope.launch {
-                            runCatching { history.delete(chat.id) }.onSuccess {
-                                chats = chats.orEmpty() - chat
-                                onDelete(chat.id)
-                                confirming = null
-                            }.onFailure { onError() }
-                        }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(Res.string.sa_history), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            SourceChip(stringResource(Res.string.sa_return), colors, onClick = onBack)
+        }
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding =
+                androidx.compose.foundation.layout
+                    .PaddingValues(10.dp),
+        ) {
+            if (chats?.isEmpty() == true) item { Text(stringResource(Res.string.sa_history_empty), color = colors.secondary) }
+            items(chats.orEmpty(), key = { it.id.toString() }) { chat ->
+                Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                scope.launch {
+                                    runCatching { history.load(chat.id) }.onSuccess { onOpen(chat.id, it) }.onFailure { onError() }
+                                }
+                            }.padding(8.dp),
+                    ) {
+                        Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.text)
+                        Text(
+                            java.text.DateFormat
+                                .getDateTimeInstance(3, 3)
+                                .format(java.util.Date(chat.modified)),
+                            color = colors.secondary,
+                            fontSize = 11.sp,
+                        )
                     }
-                    ToolButton(AllIconsKeys.Actions.Close, Res.string.sa_cancel) { confirming = null }
-                } else {
-                    ToolButton(AllIconsKeys.General.Delete, Res.string.sa_delete) { confirming = chat.id }
+                    if (confirming == chat.id) {
+                        SourceChip(stringResource(Res.string.sa_delete_confirm), colors) {
+                            scope.launch {
+                                runCatching { history.delete(chat.id) }
+                                    .onSuccess {
+                                        chats = chats.orEmpty() - chat
+                                        onDelete(chat.id)
+                                        confirming = null
+                                    }.onFailure { onError() }
+                            }
+                        }
+                        ToolButton(AllIconsKeys.Actions.Close, Res.string.sa_cancel) { confirming = null }
+                    } else {
+                        ToolButton(AllIconsKeys.General.Delete, Res.string.sa_delete) { confirming = chat.id }
+                    }
                 }
             }
         }
     }
 }
-

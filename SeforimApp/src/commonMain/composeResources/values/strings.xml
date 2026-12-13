@@ -1290,7 +1290,7 @@
     <string name="sa_open_book">פתיחה בספר</string>
     <string name="sa_copy_link">העתקת קישור</string>
     <string name="sa_copied">הקישור הועתק</string>
-    <string name="sa_choose_model">בחירת קובץ GGUF</string>
+    <string name="sa_choose_model">בחירת מודל מקובץ GGUF או ZIP</string>
     <string name="sa_choose_runtime">בחירת מנוע llama-server</string>
     <string name="sa_download">הורדת DictaLM · כ־1.11 ג״ב</string>
     <string name="sa_detected">מודלים שנמצאו במחשב</string>

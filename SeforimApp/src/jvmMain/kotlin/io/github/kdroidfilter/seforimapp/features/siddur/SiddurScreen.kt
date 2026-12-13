@@ -141,13 +141,6 @@ import seforimapp.seforimapp.generated.resources.Res
 import seforimapp.seforimapp.generated.resources.siddur_at_night
 import seforimapp.seforimapp.generated.resources.siddur_chanuka_candle
 import seforimapp.seforimapp.generated.resources.siddur_chanuka_candles
-import seforimapp.seforimapp.generated.resources.siddur_molad_announcement
-import seforimapp.seforimapp.generated.resources.siddur_lulav_ari_directions
-import seforimapp.seforimapp.generated.resources.siddur_lulav_ashkenaz_directions
-import seforimapp.seforimapp.generated.resources.siddur_lulav_congregation
-import seforimapp.seforimapp.generated.resources.siddur_lulav_leader
-import seforimapp.seforimapp.generated.resources.siddur_lulav_shake
-import seforimapp.seforimapp.generated.resources.siddur_lulav_shake_twice
 import seforimapp.seforimapp.generated.resources.siddur_choose_meal_food
 import seforimapp.seforimapp.generated.resources.siddur_hl_al_hanisim
 import seforimapp.seforimapp.generated.resources.siddur_hl_aneinu
@@ -181,10 +174,17 @@ import seforimapp.seforimapp.generated.resources.siddur_israeli_no_tachanun
 import seforimapp.seforimapp.generated.resources.siddur_israeli_unblessed
 import seforimapp.seforimapp.generated.resources.siddur_levana_open
 import seforimapp.seforimapp.generated.resources.siddur_levana_window
+import seforimapp.seforimapp.generated.resources.siddur_lulav_ari_directions
+import seforimapp.seforimapp.generated.resources.siddur_lulav_ashkenaz_directions
+import seforimapp.seforimapp.generated.resources.siddur_lulav_congregation
+import seforimapp.seforimapp.generated.resources.siddur_lulav_leader
+import seforimapp.seforimapp.generated.resources.siddur_lulav_shake
+import seforimapp.seforimapp.generated.resources.siddur_lulav_shake_twice
 import seforimapp.seforimapp.generated.resources.siddur_meein_land_of_israel_note
 import seforimapp.seforimapp.generated.resources.siddur_mincha_erev_rosh_hashana
 import seforimapp.seforimapp.generated.resources.siddur_mincha_erev_yom_kippur
 import seforimapp.seforimapp.generated.resources.siddur_minyan
+import seforimapp.seforimapp.generated.resources.siddur_molad_announcement
 import seforimapp.seforimapp.generated.resources.siddur_next_day
 import seforimapp.seforimapp.generated.resources.siddur_night_of
 import seforimapp.seforimapp.generated.resources.siddur_nusach_ashkenaz
@@ -424,19 +424,20 @@ fun SiddurTabContent(
         )
     }
     val civil = LocalDate.fromEpochDays(epochDay)
-    val afterHalachicMidnight = remember(civil, location, opinion, user.inIsrael, minute) {
-        val evening = civil.toJavaLocalDate()
-        val morning = evening.plusDays(1)
-        val today = java.time.LocalDate.now(location.timeZone.toZoneId())
-        if (today != evening && today != morning) {
-            false
-        } else {
-            val midnight = computeZmanimTimes(evening, location, opinion, user.inIsrael).chatzosLayla.instant()
-            val dawn = computeZmanimTimes(morning, location, opinion, user.inIsrael).alosHashachar.instant()
-            val now = Clock.System.now()
-            midnight != null && dawn != null && now >= midnight && now < dawn
+    val afterHalachicMidnight =
+        remember(civil, location, opinion, user.inIsrael, minute) {
+            val evening = civil.toJavaLocalDate()
+            val morning = evening.plusDays(1)
+            val today = java.time.LocalDate.now(location.timeZone.toZoneId())
+            if (today != evening && today != morning) {
+                false
+            } else {
+                val midnight = computeZmanimTimes(evening, location, opinion, user.inIsrael).chatzosLayla.instant()
+                val dawn = computeZmanimTimes(morning, location, opinion, user.inIsrael).alosHashachar.instant()
+                val now = Clock.System.now()
+                midnight != null && dawn != null && now >= midnight && now < dawn
+            }
         }
-    }
     val options = optionsSaved.split(',').filter { it.isNotEmpty() }.toSet()
     val listState = rememberLazyListState(saved?.scrollIndex ?: 0, saved?.scrollOffset ?: 0)
 
@@ -1127,15 +1128,23 @@ private fun SiddurText(
                                 SiddurLine.Kind.HEADING -> Heading(item.line, style)
                                 SiddurLine.Kind.NOTE -> {
                                     val molad = item.line.moladAnnouncement
-                                    val text = when (val instruction = item.line.lulavInstruction) {
-                                        null -> if (molad == null) item.line.html else stringResource(
-                                            Res.string.siddur_molad_announcement,
-                                            molad.day,
-                                            java.time.LocalTime.of(molad.hour, molad.minute).toString(),
-                                            molad.parts,
-                                        )
-                                        else -> stringResource(lulavInstructionLabel(instruction))
-                                    }
+                                    val text =
+                                        when (val instruction = item.line.lulavInstruction) {
+                                            null ->
+                                                if (molad == null) {
+                                                    item.line.html
+                                                } else {
+                                                    stringResource(
+                                                        Res.string.siddur_molad_announcement,
+                                                        molad.day,
+                                                        java.time.LocalTime
+                                                            .of(molad.hour, molad.minute)
+                                                            .toString(),
+                                                        molad.parts,
+                                                    )
+                                                }
+                                            else -> stringResource(lulavInstructionLabel(instruction))
+                                        }
                                     Note(text, style, annotations)
                                 }
                                 SiddurLine.Kind.SLOT -> {

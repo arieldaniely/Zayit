@@ -41,7 +41,10 @@ internal fun Modifier.referenceLinkUnderline(
                 val visibleEnd = layout.getLineEnd(layout.lineCount - 1, visibleEnd = true)
                 links.mapNotNull { range ->
                     val end = range.end.coerceAtMost(visibleEnd)
-                    val color = range.item.styles?.style?.color ?: return@mapNotNull null
+                    val color =
+                        range.item.styles
+                            ?.style
+                            ?.color ?: return@mapNotNull null
                     if (range.start >= end) return@mapNotNull null
                     val path = layout.getPathForRange(range.start, end)
                     val hit = PathHitTester().apply { updatePath(path) }

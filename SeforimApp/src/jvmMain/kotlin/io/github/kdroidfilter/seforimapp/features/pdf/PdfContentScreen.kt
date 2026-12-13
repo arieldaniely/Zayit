@@ -228,7 +228,6 @@ private fun PdfReader(
     var selectedMatchIndex by remember(session) { mutableIntStateOf(-1) }
     var completedSearchQuery by remember(session) { mutableStateOf<String?>(null) }
 
-
     LaunchedEffect(session, requestedReferences) {
         val page = session.outlineIndex.pageFor(requestedReferences) ?: return@LaunchedEffect
         if (page != listState.mostVisiblePage()) {

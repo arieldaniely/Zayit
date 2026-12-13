@@ -88,11 +88,11 @@ import seforimapp.seforimapp.generated.resources.links
 import seforimapp.seforimapp.generated.resources.notes_pane
 import seforimapp.seforimapp.generated.resources.search_book_details
 import seforimapp.seforimapp.generated.resources.search_preview_title
-import seforimapp.seforimapp.generated.resources.sources
 import seforimapp.seforimapp.generated.resources.source_assistant
+import seforimapp.seforimapp.generated.resources.sources
 import seforimapp.seforimapp.generated.resources.table_of_contents
-import kotlin.math.roundToInt
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /**
  * One pane of the reader: a dock satellite of its window, drawing the window's selected tab.
@@ -659,8 +659,10 @@ private fun SatelliteScope.PaneBody(
     if (pane == ReaderPane.SourceAssistant) {
         val destination = item.destination
         val context =
-            if (destination is TabsDestination.Home || destination is TabsDestination.BookContent ||
-                destination is TabsDestination.PdfContent || destination is TabsDestination.Search
+            if (destination is TabsDestination.Home ||
+                destination is TabsDestination.BookContent ||
+                destination is TabsDestination.PdfContent ||
+                destination is TabsDestination.Search
             ) {
                 key(destination.tabId) {
                     val state by tabBookViewModel(window.ownerOf(destination.tabId), destination).uiState.collectAsState()

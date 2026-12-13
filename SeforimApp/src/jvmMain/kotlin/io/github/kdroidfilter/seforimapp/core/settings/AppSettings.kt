@@ -338,7 +338,12 @@ object AppSettings {
     // The raw field text can be shorter than the minimum searchable query.
     fun findFieldState(tabId: String): TextFieldState = findFieldsByTab.getOrPut(tabId) { TextFieldState() }
 
-    fun findQuery(tabId: String): String = findFieldState(tabId).text.toString().takeIf { it.length >= 2 }.orEmpty()
+    fun findQuery(tabId: String): String =
+        findFieldState(tabId)
+            .text
+            .toString()
+            .takeIf { it.length >= 2 }
+            .orEmpty()
 
     fun setFindQuery(
         tabId: String,

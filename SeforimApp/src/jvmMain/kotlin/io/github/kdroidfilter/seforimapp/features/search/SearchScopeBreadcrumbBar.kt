@@ -91,11 +91,11 @@ internal fun SearchScopeBreadcrumbBar(
         remember(root, state.scopeCategoryPath, state.scopeBook, state.scopeTocId, navigation.categoriesById, tocTree) {
             val book = state.scopeBook
             buildList {
-                add(root)
                 val categories =
                     book
                         ?.let { categoryAncestry(it.categoryId, navigation.categoriesById) }
                         ?.ifEmpty { state.scopeCategoryPath } ?: state.scopeCategoryPath
+                if (scoped || !state.globalExtended || (categories.isEmpty() && book == null)) add(root)
                 addAll(categories.map(BreadcrumbNode::CategoryNode))
                 if (book != null) {
                     add(BreadcrumbNode.BookNode(book))
@@ -125,6 +125,9 @@ internal fun SearchScopeBreadcrumbBar(
         }
     }
     val currentChildren by rememberUpdatedState(children)
+    val currentRootSiblings by rememberUpdatedState(
+        listOf(root) + roots.map(BreadcrumbNode::CategoryNode),
+    )
     val bookCatalog by rememberUpdatedState<(Book) -> List<BreadcrumbNode>> { book ->
         buildList {
             add(BreadcrumbNode.BookNode(book, wholeBook))
@@ -148,6 +151,7 @@ internal fun SearchScopeBreadcrumbBar(
                 selectBranches = true,
                 bookCatalog = { bookCatalog(it) },
                 initialPath = path,
+                rootSiblings = { currentRootSiblings },
                 onReturnFocus = {},
                 onNavigate = {
                     when (it) {

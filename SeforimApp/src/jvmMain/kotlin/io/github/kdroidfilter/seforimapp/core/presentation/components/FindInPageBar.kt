@@ -15,7 +15,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.kdroidfilter.seforimapp.core.presentation.tabs.LocalTabSelected
 import io.github.kdroidfilter.seforimapp.icons.MaterialSymbolsMagicButton
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
@@ -80,14 +84,17 @@ fun FindInPageBar(
     showSmartModeToggle: Boolean = true,
 ) {
     val shape = RoundedCornerShape(8.dp)
+    val isTabSelected = LocalTabSelected.current
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(autoFocus, focusRequest) {
-        if (autoFocus) {
+    var handledFocusRequest by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(isTabSelected, autoFocus, focusRequest) {
+        if (isTabSelected && autoFocus) {
             // Small delay ensures the node is placed before requesting focus
             delay(10)
-            focusRequester.requestFocus()
-            // As in Chromium, typing replaces the previous query
-            state.edit { selection = TextRange(0, length) }
+            if (focusRequester.requestFocus() && handledFocusRequest != focusRequest) {
+                state.edit { selection = TextRange(0, length) }
+                handledFocusRequest = focusRequest
+            }
         }
     }
 
@@ -240,21 +247,4 @@ private fun ShortcutTooltip(
         },
         content = content,
     )
-}
-
-/**
- * Copies the [persisted] query into the find field, selected as Chromium does with a prefilled
- * query, so typing replaces it. The field's own short text (under 2 letters, persisted as "")
- * isn't wiped: that's the user still typing.
- */
-fun syncFindField(
-    field: TextFieldState,
-    persisted: String,
-) {
-    val current = field.text.toString()
-    if (current == persisted || (persisted.isEmpty() && current.trim().length < 2)) return
-    field.edit {
-        replace(0, length, persisted)
-        selection = TextRange(0, length)
-    }
 }

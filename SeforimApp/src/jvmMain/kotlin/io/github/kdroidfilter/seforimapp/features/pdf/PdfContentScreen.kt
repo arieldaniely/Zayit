@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -223,18 +222,11 @@ private fun PdfReader(
     var programmaticTarget by remember(session) { mutableStateOf<Int?>(null) }
     val showFind by AppSettings.findBarOpenFlow(tabId).collectAsState()
     val findFocusRequest by AppSettings.findFocusRequestFlow(tabId).collectAsState()
-    val persistedFindQuery by AppSettings.findQueryFlow(tabId).collectAsState("")
-    val findState = remember(tabId) { TextFieldState() }
+    val findState = AppSettings.findFieldState(tabId)
     val scope = rememberCoroutineScope()
     var searchMatches by remember(session) { mutableStateOf(emptyList<PdfSearchMatch>()) }
     var selectedMatchIndex by remember(session) { mutableIntStateOf(-1) }
     var completedSearchQuery by remember(session) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(persistedFindQuery) {
-        if (findState.text.toString() != persistedFindQuery) {
-            findState.edit { replace(0, length, persistedFindQuery) }
-        }
-    }
 
     LaunchedEffect(session, requestedReferences) {
         val page = session.outlineIndex.pageFor(requestedReferences) ?: return@LaunchedEffect
@@ -263,7 +255,6 @@ private fun PdfReader(
     LaunchedEffect(findState.text, showFind, session) {
         val query = findState.text.toString()
         completedSearchQuery = null
-        AppSettings.setFindQuery(tabId, if (query.length >= 2) query else "")
         if (!showFind || query.length < 2) {
             searchMatches = emptyList()
             selectedMatchIndex = -1

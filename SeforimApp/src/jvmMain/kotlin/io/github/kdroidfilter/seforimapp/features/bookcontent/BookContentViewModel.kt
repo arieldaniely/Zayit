@@ -341,14 +341,13 @@ class BookContentViewModel(
                 savedStateHandle.get<Long>(StateKeys.LINE_ID)?.takeIf { it != 0L && it != -1L }
             debugln { "[BookContentViewModel] init tabId=$tabId requestedLineId=$requestedLineId bookIdToOpen=$bookIdToOpen" }
             if (bookIdToOpen != null) {
+                if (savedStateHandle.get<Boolean>(StateKeys.SHNAYIM_MIKRA) == true) {
+                    stateManager.updateContent(save = false) { copy(shnayimMikra = true) }
+                }
                 // Explicit line navigation wins (e.g., search result / deep link)
                 if (requestedLineId != null) {
                     loadBookById(bookIdToOpen, requestedLineId, triggerScroll = true)
                     markRange(bookIdToOpen, requestedLineId, savedStateHandle.get<Long>(StateKeys.MARK_END_LINE_ID))
-                    // An aliya opened from the Shnayim Mikra widget
-                    if (savedStateHandle.get<Boolean>(StateKeys.SHNAYIM_MIKRA) == true) {
-                        stateManager.updateContent { copy(shnayimMikra = true) }
-                    }
                     // A note opened from the notes page or widget: its pane, on its line
                     if (savedStateHandle.get<Boolean>(StateKeys.OPEN_NOTES) == true && !stateManager.state.value.notes.isVisible) {
                         notesUseCase.toggleNotes()

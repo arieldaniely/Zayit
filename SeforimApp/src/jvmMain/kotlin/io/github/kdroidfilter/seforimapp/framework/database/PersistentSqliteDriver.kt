@@ -371,6 +371,7 @@ internal object PersonalLibraryQueryRouter {
     private val sourceLineAliasPattern = Regex("""(?i)\b(FROM|JOIN)\s+\"?line\"?\s+sl\b""")
     private val targetLineAliasPattern = Regex("""(?i)\b(FROM|JOIN)\s+\"?line\"?\s+tl\b""")
     private val bookAliasPattern = Regex("""(?i)\b(FROM|JOIN)\s+\"?book\"?\s+b\b""")
+    private val whereClause = Regex("""(?i)\bWHERE\b""")
     private val linkQueryPresence = ConcurrentHashMap<String, Boolean>()
     private val mainEntityRoutes = ConcurrentHashMap<String, String>()
     private val personalEntityRoutes = ConcurrentHashMap<String, String>()
@@ -513,6 +514,9 @@ internal object PersonalLibraryQueryRouter {
             if (sourceBookJoin.containsMatchIn(normalized)) {
                 routed = qualifyTableAlias(routed, "book", "b", sourceSchema)
             }
+        } else if (linkSchema == "personal") {
+            routed = joinMixedSources(routed, "line", "sl", "sourceLineId")
+            routed = joinMixedSources(routed, "book", "b", "sourceBookId")
         }
 
         val targetSchema =
@@ -531,6 +535,47 @@ internal object PersonalLibraryQueryRouter {
             }
         }
         return routed
+    }
+
+    /**
+     * A personal link can point back to either library. Separate primary-key lookups
+     * prevent SQLite from building an automatic index over the whole UNION ALL view.
+     */
+    private fun joinMixedSources(
+        sql: String,
+        table: String,
+        alias: String,
+        linkColumn: String,
+    ): String {
+        val entityKey = Regex.escape("$alias.id")
+        val linkKey = "l.$linkColumn"
+        val escapedLinkKey = Regex.escape(linkKey)
+        val join =
+            Regex(
+                """(?i)\bJOIN\s+"?$table"?\s+$alias\s+ON\s+""" +
+                    """(?:$entityKey\s*=\s*$escapedLinkKey|$escapedLinkKey\s*=\s*$entityKey)\b""",
+            ).find(sql) ?: return sql
+
+        val mainAlias = "${alias}_main"
+        val personalAlias = "${alias}_personal"
+        val routed =
+            sql.replaceRange(
+                join.range,
+                "LEFT JOIN main.\"$table\" $mainAlias ON $linkKey > 0 AND $mainAlias.id = $linkKey " +
+                    "LEFT JOIN personal.\"$table\" $personalAlias ON $linkKey < 0 AND $personalAlias.id = $linkKey",
+            )
+        val column = Regex("""(?i)\b$alias\.([a-z_][a-z_0-9]*)\b""")
+        val withColumns =
+            column.replace(routed) {
+                val name = it.groupValues[1]
+                "COALESCE($mainAlias.$name, $personalAlias.$name)"
+            }
+        val where = whereClause.find(withColumns) ?: return sql
+        // Preserve the original inner join's filtering of missing entities.
+        return withColumns.replaceRange(
+            where.range,
+            "WHERE COALESCE($mainAlias.id, $personalAlias.id) IS NOT NULL AND",
+        )
     }
 
     private fun selectorValues(

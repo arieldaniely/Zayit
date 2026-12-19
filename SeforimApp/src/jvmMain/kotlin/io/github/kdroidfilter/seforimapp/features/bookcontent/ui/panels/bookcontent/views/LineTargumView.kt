@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -549,7 +550,7 @@ fun LineTargumView(
     // TOC entry selection = afficher targum/sources seulement de la ligne primaire
     val isManualMultiSelection = selectedLineIds.size > 1 && !contentState.isTocEntrySelection
     val windowInfo = LocalWindowInfo.current
-    val findQuery by AppSettings.findQueryFlow(uiState.tabId).collectAsState("")
+    val findQuery = AppSettings.findQuery(uiState.tabId)
     val showFind by AppSettings.findBarOpenFlow(uiState.tabId).collectAsState()
     val activeQuery = if (showFind) findQuery else ""
 
@@ -1214,8 +1215,10 @@ private fun LinkItem(
                         .highlightAnnotated(annotated, highlightQuery)
                 }
 
+            var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
             Text(
                 text = display,
+                modifier = Modifier.referenceLinkUnderline(display) { textLayout },
                 textAlign = TextAlign.Justify,
                 fontFamily = fontFamily,
                 lineHeight = (commentTextSize * lineHeight).sp,
@@ -1223,6 +1226,7 @@ private fun LinkItem(
                 maxLines = maxLines,
                 overflow = overflow,
                 onTextLayout = { result ->
+                    textLayout = result
                     val cw = result.layoutInput.constraints.maxWidth
                     if (cw > 0 && cw != Int.MAX_VALUE) onLayoutWidthMeasure(cw)
                 },

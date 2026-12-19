@@ -185,7 +185,13 @@ private fun ReaderBar(
     // A search's results have no navigation bar (their tabs filter); the end bar keeps the zoom for the preview
     Box(Modifier.fillMaxHeight()) {
         if (start) {
-            StartVerticalBar(uiState = uiState, onEvent = viewModel::onEvent, showNotes = destination !is TabsDestination.Search)
+            StartVerticalBar(
+                uiState = uiState,
+                onEvent = viewModel::onEvent,
+                showNotes = destination !is TabsDestination.Search,
+                sourceAssistantOpen = openWindow.sourceAssistantOpen,
+                onToggleSourceAssistant = { openWindow.sourceAssistantOpen = !openWindow.sourceAssistantOpen },
+            )
         } else if (uiState.navigation.selectedBook != null || destination is TabsDestination.Search) {
             EndVerticalBar(
                 uiState = uiState,

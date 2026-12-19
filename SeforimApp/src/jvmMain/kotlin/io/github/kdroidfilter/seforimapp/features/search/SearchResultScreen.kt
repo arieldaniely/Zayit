@@ -132,16 +132,8 @@ private fun SearchToolbar(
     onGlobalExtendedChange: (Boolean) -> Unit,
     baseBooksHadNoResults: Boolean = false,
 ) {
-    val searchState = remember { TextFieldState() }
+    val searchState = remember { TextFieldState(initialQuery) }
     val currentOnQueryChange by rememberUpdatedState(onQueryChange)
-
-    // Keep the field in sync with initial/current query
-    LaunchedEffect(initialQuery) {
-        val text = searchState.text.toString()
-        if (text != initialQuery) {
-            searchState.edit { replace(0, length, initialQuery) }
-        }
-    }
 
     // Persist live edits so session restore reopens with the last typed text
     LaunchedEffect(Unit) {
@@ -364,7 +356,8 @@ private fun SearchResultContentMvi(
             }
         }
     }
-    val findQuery by AppSettings.findQueryFlow(tabId).collectAsState("")
+    val findQuery = AppSettings.findQuery(tabId)
+    val findFocusRequest by AppSettings.findFocusRequestFlow(tabId).collectAsState()
     val showFind by AppSettings.findBarOpenFlow(tabId).collectAsState()
     val activeFindQuery = if (showFind) findQuery else ""
     val scope = rememberCoroutineScope()
@@ -435,13 +428,7 @@ private fun SearchResultContentMvi(
             .collect { currentOnLoadMore() }
     }
 
-    val findState = remember(tabId) { TextFieldState() }
-    LaunchedEffect(findQuery) {
-        val current = findState.text.toString()
-        if (current != findQuery) {
-            findState.edit { replace(0, length, findQuery) }
-        }
-    }
+    val findState = AppSettings.findFieldState(tabId)
     var currentHitIndex by remember { mutableStateOf(-1) }
     var currentMatchStart by remember { mutableStateOf(-1) }
 
@@ -449,8 +436,8 @@ private fun SearchResultContentMvi(
         next: Boolean,
         @StructuredScope scope: CoroutineScope,
     ) {
-        val q = findState.text.toString()
-        if (q.length < 2) return
+        val q = AppSettings.findQuery(tabId)
+        if (q.isEmpty()) return
         val vis = visibleResults
         if (vis.isEmpty()) return
         val size = vis.size
@@ -491,7 +478,7 @@ private fun SearchResultContentMvi(
             ) {
                 // Top persistent search toolbar
                 SearchToolbar(
-                    initialQuery = state.query,
+                    initialQuery = state.draftQuery.ifEmpty { state.query },
                     onSubmit = actions.onSubmit,
                     onQueryChange = actions.onQueryChange,
                     mode = state.mode,
@@ -800,18 +787,13 @@ private fun SearchResultContentMvi(
 
         // Find bar overlay
         if (showFind) {
-            LaunchedEffect(findState.text, showFind) {
-                if (showFind) {
-                    val q = findState.text.toString()
-                    AppSettings.setFindQuery(tabId, if (q.length >= 2) q else "")
-                }
-            }
             Box(modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).zIndex(2f)) {
                 FindInPageBar(
                     state = findState,
                     onEnterNext = { navigateTo(true, scope) },
                     onEnterPrev = { navigateTo(false, scope) },
                     onClose = { AppSettings.closeFindBar(tabId) },
+                    focusRequest = findFocusRequest,
                 )
             }
         }

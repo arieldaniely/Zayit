@@ -35,6 +35,7 @@ fun StartVerticalBar(
     uiState: BookContentState,
     onEvent: (BookContentEvent) -> Unit,
     showNotes: Boolean = true,
+    showSourceAssistant: Boolean = false,
     sourceAssistantOpen: Boolean = false,
     onToggleSourceAssistant: () -> Unit = {},
 ) {
@@ -74,15 +75,17 @@ fun StartVerticalBar(
                     shortcutHint = if (PlatformInfo.isMacOS) "E+⌘" else "E+Ctrl",
                 )
             }
-            val assistantLabel = stringResource(Res.string.source_assistant)
-            SelectableIconButtonWithToolip(
-                toolTipText = assistantLabel,
-                onClick = onToggleSourceAssistant,
-                isSelected = sourceAssistantOpen,
-                icon = MaterialSymbolsMagicButton,
-                iconDescription = assistantLabel,
-                label = assistantLabel,
-            )
+            if (showSourceAssistant) {
+                val assistantLabel = stringResource(Res.string.source_assistant)
+                SelectableIconButtonWithToolip(
+                    toolTipText = assistantLabel,
+                    onClick = onToggleSourceAssistant,
+                    isSelected = sourceAssistantOpen,
+                    icon = MaterialSymbolsMagicButton,
+                    iconDescription = assistantLabel,
+                    label = assistantLabel,
+                )
+            }
         },
     )
 }

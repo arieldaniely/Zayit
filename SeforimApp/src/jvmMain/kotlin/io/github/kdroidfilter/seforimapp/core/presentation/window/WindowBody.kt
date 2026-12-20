@@ -189,8 +189,15 @@ private fun ReaderBar(
                 uiState = uiState,
                 onEvent = viewModel::onEvent,
                 showNotes = destination !is TabsDestination.Search,
-                sourceAssistantOpen = openWindow.sourceAssistantOpen,
-                onToggleSourceAssistant = { openWindow.sourceAssistantOpen = !openWindow.sourceAssistantOpen },
+                showSourceAssistant = io.github.kdroidfilter.seforimapp.features.sourceassistant.SOURCE_ASSISTANT_ENABLED,
+                sourceAssistantOpen =
+                    io.github.kdroidfilter.seforimapp.features.sourceassistant.SOURCE_ASSISTANT_ENABLED &&
+                        openWindow.sourceAssistantOpen,
+                onToggleSourceAssistant = {
+                    if (io.github.kdroidfilter.seforimapp.features.sourceassistant.SOURCE_ASSISTANT_ENABLED) {
+                        openWindow.sourceAssistantOpen = !openWindow.sourceAssistantOpen
+                    }
+                },
             )
         } else if (uiState.navigation.selectedBook != null || destination is TabsDestination.Search) {
             EndVerticalBar(

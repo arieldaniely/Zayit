@@ -66,6 +66,7 @@ import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.booktoc.
 import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.categorytree.CategoryTreePanel
 import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.categorytree.SearchCategoryTreePanel
 import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.notes.NotesPanel
+import io.github.kdroidfilter.seforimapp.features.sourceassistant.SOURCE_ASSISTANT_ENABLED
 import io.github.kdroidfilter.seforimapp.features.sourceassistant.SourceAssistantView
 import io.github.kdroidfilter.seforimapp.features.sourceassistant.SourceScope
 import io.github.kdroidfilter.seforimapp.framework.desktop.DefaultCommentaryPaneExtent
@@ -247,7 +248,9 @@ fun WindowPanes(window: OpenWindow) {
                     ) {
                         if (satellite.placement is SatellitePlacement.Docked) {
                             if (pane == ReaderPane.SourceAssistant) {
-                                PaneCard { PaneBody(window, groupId, pane) }
+                                if (SOURCE_ASSISTANT_ENABLED) {
+                                    PaneCard { PaneBody(window, groupId, pane) }
+                                }
                             } else {
                                 PaneBody(window, groupId, pane)
                             }
@@ -483,7 +486,7 @@ private fun selectedTabDemand(
                 buildSet {
                     addAll(openPanes)
                     if (showPreview) add(ReaderPane.Preview)
-                    if (window.sourceAssistantOpen) add(ReaderPane.SourceAssistant)
+                    if (SOURCE_ASSISTANT_ENABLED && window.sourceAssistantOpen) add(ReaderPane.SourceAssistant)
                 },
                 vm::onEvent,
                 ui.layout,
@@ -657,6 +660,7 @@ private fun SatelliteScope.PaneBody(
     val tabs by window.tabsViewModel.state.collectAsState()
     val item = tabs.tabs.getOrNull(tabs.selectedTabIndex) ?: return
     if (pane == ReaderPane.SourceAssistant) {
+        if (!SOURCE_ASSISTANT_ENABLED) return
         val destination = item.destination
         val context =
             if (destination is TabsDestination.Home ||

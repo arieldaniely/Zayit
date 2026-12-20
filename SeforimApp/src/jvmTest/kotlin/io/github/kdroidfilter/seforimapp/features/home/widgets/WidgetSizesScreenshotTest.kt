@@ -215,7 +215,8 @@ class WidgetSizesScreenshotTest {
                 bottom = maxOf(bottom, y)
             }
         }
-        return right - left >= image.width * 0.8f && bottom - top >= image.height * 0.8f
+        // The clock face ticks sit inside the optional prayer-period ring (diameter ~74% of the dial square).
+        return right - left >= image.width * 0.7f && bottom - top >= image.height * 0.7f
     }
 
     /** The highest run of rows, and the widest run of columns, with nothing drawn on them, in dp, inside the frame. */

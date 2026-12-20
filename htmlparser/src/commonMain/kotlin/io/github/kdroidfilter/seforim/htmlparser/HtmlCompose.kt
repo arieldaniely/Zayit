@@ -44,11 +44,10 @@ private val htmlParser = HtmlParser()
 private fun refLinkStyles(
     color: Color,
     underlineOnHover: Boolean,
-) =
-    TextLinkStyles(
-        style = SpanStyle(color = color),
-        hoveredStyle = if (underlineOnHover) SpanStyle(textDecoration = TextDecoration.Underline) else null,
-    )
+) = TextLinkStyles(
+    style = SpanStyle(color = color),
+    hoveredStyle = if (underlineOnHover) SpanStyle(textDecoration = TextDecoration.Underline) else null,
+)
 
 /**
  * The text [buildAnnotatedFromHtml] produces with its defaults (footnote markers hidden, their

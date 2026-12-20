@@ -1,7 +1,9 @@
 package io.github.kdroidfilter.seforimapp.features.personallibrary
 
 import io.github.kdroidfilter.seforim.tabs.TabsDestination
+import io.github.kdroidfilter.seforimapp.core.deeplink.ParsedContentDeepLink
 import io.github.kdroidfilter.seforimapp.core.deeplink.parseContentDeepLink
+import io.github.kdroidfilter.seforimapp.core.presentation.text.refLinkLineId
 import io.github.kdroidfilter.seforimapp.features.pdf.PdfPreindexStore
 import io.github.kdroidfilter.seforimapp.framework.database.PersistentSqliteDriver
 import io.github.kdroidfilter.seforimapp.logger.warnln
@@ -489,7 +491,22 @@ class PersonalLibraryImporter(
                     var changed = false
 
                     fun importLink(uri: String): Long? {
-                        val parsed = parseContentDeepLink(uri) ?: return null
+                        val citationId = refLinkLineId(uri)
+                        val parsed =
+                            if (citationId != null) {
+                                val bookId =
+                                    if (citationId < 0) {
+                                        connection.prepareStatement("SELECT bookId FROM line WHERE id=?").use { statement ->
+                                            statement.setLong(1, citationId)
+                                            statement.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else null }
+                                        }
+                                    } else {
+                                        base.bookIdForLine(citationId)
+                                    } ?: return null
+                                ParsedContentDeepLink(TabsDestination.BookContent(bookId, "", citationId))
+                            } else {
+                                parseContentDeepLink(uri) ?: return null
+                            }
                         // Navigation tolerates malformed indices by opening the book. An imported relation
                         // must not silently attach the document to the book's first line instead.
                         if (parsed.lineIndex == null &&
@@ -690,6 +707,18 @@ class PersonalLibraryImporter(
     ) {
         private val lineIdsByBook = HashMap<Long, Map<Int, Long>>()
 
+        private val citationBooks = HashMap<Long, Long?>()
+
+        fun bookIdForLine(lineId: Long): Long? =
+            citationBooks.getOrPut(lineId) {
+                DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
+                    connection.prepareStatement("SELECT bookId FROM line WHERE id=?").use { statement ->
+                        statement.setLong(1, lineId)
+                        statement.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else null }
+                    }
+                }
+            }
+
         @Synchronized
         fun lineId(
             bookId: Long,
@@ -836,7 +865,7 @@ class PersonalLibraryImporter(
         val BOOK_EXTENSIONS = setOf("txt", "docx", "pdf", "md", "markdown")
         val SUPPORTED_EXTENSIONS = BOOK_EXTENSIONS + "json"
         val HEADER = Regex("<h([1-6])(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
-        val CONTENT_LINK = Regex("""(?:otzaria|zayit|zayita)://[^\s<>\[\]()"']+""", RegexOption.IGNORE_CASE)
+        val CONTENT_LINK = Regex("""(?:otzaria|zayit|zayita|seforim)://[^\s<>\[\]()"']+""", RegexOption.IGNORE_CASE)
 
         fun normalizeLabel(value: String): String =
             value

@@ -533,6 +533,10 @@ internal object PersonalLibraryQueryRouter {
             if (targetLineJoin.containsMatchIn(normalized)) {
                 routed = qualifyTableAlias(routed, "line", "tl", targetSchema)
             }
+        } else if (linkSchema == "personal") {
+            // Personal books can reference both libraries. Avoid materializing the large union views.
+            routed = joinMixedSources(routed, "book", "b", "targetBookId")
+            routed = joinMixedSources(routed, "line", "tl", "targetLineId")
         }
         return routed
     }

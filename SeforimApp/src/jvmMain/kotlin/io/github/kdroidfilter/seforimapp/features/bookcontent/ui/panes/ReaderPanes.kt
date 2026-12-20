@@ -728,7 +728,12 @@ private fun BookPaneBody(
                 if (search != null) {
                     SearchTreePane(owner = owner, destination = search, uiState = uiState, onEvent = onEvent, modifier = modifier)
                 } else {
-                    CategoryTreePanel(uiState = uiState, onEvent = onEvent, modifier = modifier)
+                    CategoryTreePanel(
+                        uiState = uiState,
+                        onEvent = onEvent,
+                        modifier = modifier,
+                        isPdfEdition = destination is TabsDestination.PdfContent && destination.bookId > 0L,
+                    )
                 }
             ReaderPane.Toc ->
                 if (search != null) {

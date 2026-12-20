@@ -10,6 +10,28 @@ import kotlin.test.assertTrue
 
 class PersonalBookReaderTest {
     @Test
+    fun preservesDatabaseCitationAndEmailLinks() {
+        val lines =
+            readDocx(
+                mapOf(
+                    "word/document.xml" to """
+                        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+                            <w:p><w:fldSimple w:instr=' HYPERLINK "seforim://line/5246" '><w:r><w:t>Source</w:t></w:r></w:fldSimple></w:p>
+                            <w:p><w:fldSimple w:instr=' HYPERLINK "mailto:test@example.com" '><w:r><w:t>Email</w:t></w:r></w:fldSimple></w:p>
+                        </w:body></w:document>
+                    """.trimIndent(),
+                ),
+            )
+        assertEquals(
+            listOf(
+                "<a class=\"ref\" href=\"seforim://line/5246\">Source</a>",
+                "<a class=\"ref\" href=\"mailto:test@example.com\">Email</a>",
+            ),
+            lines,
+        )
+    }
+
+    @Test
     fun preservesRunFormattingInheritedStylesAndExplicitOverrides() {
         val lines =
             readDocx(

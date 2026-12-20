@@ -7,6 +7,52 @@ import kotlin.test.assertTrue
 
 class PersonalLibraryQueryRouterTest {
     @Test
+    fun `personal outgoing links look up mixed targets without union scans`() {
+        val sql =
+            "SELECT l.id, b.title, tl.content FROM link l " +
+                "JOIN book b ON b.id = l.targetBookId JOIN line tl ON tl.id = l.targetLineId " +
+                "WHERE l.sourceLineId IN (?) ORDER BY l.id"
+        val routed = PersonalLibraryQueryRouter.route(sql, mapOf(0 to -10L), attached = true)
+        PersistentSqliteDriver("jdbc:sqlite::memory:").use { driver ->
+            val connection = driver.getConnection()
+            connection.createStatement().use { statement ->
+                statement.execute("ATTACH DATABASE ':memory:' AS personal")
+                for (schema in listOf("main", "personal")) {
+                    statement.execute("CREATE TABLE $schema.book(id INTEGER PRIMARY KEY, title TEXT)")
+                    statement.execute("CREATE TABLE $schema.line(id INTEGER PRIMARY KEY, content TEXT)")
+                }
+                statement.execute(
+                    "CREATE TABLE personal.link(id INTEGER PRIMARY KEY, sourceLineId INTEGER, " +
+                        "targetBookId INTEGER, targetLineId INTEGER)",
+                )
+                statement.execute("CREATE INDEX personal.link_source ON link(sourceLineId)")
+                statement.execute("INSERT INTO main.book VALUES (1, 'Base')")
+                statement.execute("INSERT INTO main.line VALUES (2, 'Base text')")
+                statement.execute("INSERT INTO personal.book VALUES (-1, 'Personal')")
+                statement.execute("INSERT INTO personal.line VALUES (-2, 'Personal text')")
+                statement.execute("INSERT INTO personal.link VALUES (-2,-10,1,2),(-1,-10,-1,-2),(0,-10,1,99)")
+            }
+            connection.prepareStatement(routed).use { statement ->
+                statement.setLong(1, -10)
+                statement.executeQuery().use { rows ->
+                    val targets = buildList { while (rows.next()) add(rows.getString(2) to rows.getString(3)) }
+                    assertEquals(listOf("Base" to "Base text", "Personal" to "Personal text"), targets)
+                }
+            }
+            connection.prepareStatement("EXPLAIN QUERY PLAN $routed").use { statement ->
+                statement.setLong(1, -10)
+                statement.executeQuery().use { rows ->
+                    val plan = buildList { while (rows.next()) add(rows.getString(4)) }
+                    for (alias in listOf("b_main", "b_personal", "tl_main", "tl_personal")) {
+                        assertTrue(plan.any { "SEARCH $alias USING INTEGER PRIMARY KEY" in it }, plan.toString())
+                    }
+                    assertFalse(plan.any { "UNION ALL" in it }, plan.toString())
+                }
+            }
+        }
+    }
+
+    @Test
     fun `merges imported commentaries only for base sources with additional links`() {
         val sql =
             "SELECT l.id, b.title, tl.content FROM link l " +

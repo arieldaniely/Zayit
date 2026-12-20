@@ -382,11 +382,12 @@ internal class LocalSourceModel(
     ): ModelDecision =
         mutex.withLock {
             val active = readyServer(model)
-            var payload = if (data.toString().length > 5000) compactContext(data) else data
+            var payload = if ("passages" !in data && data.toString().length > 5000) compactContext(data) else data
             retryRepetition { retry ->
                 try {
                     complete(active, instruction, payload, schema, onThinking, retry)
                 } catch (full: ModelContextFull) {
+                    if ("passages" in payload) throw full
                     val compressed = compactContext(payload)
                     if (compressed == payload) throw full
                     payload = compressed

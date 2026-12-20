@@ -131,7 +131,7 @@ internal fun SourceAssistantView(
     var options by remember { mutableStateOf(AssistantOptions.load(graph.settings)) }
     var apiKey by remember { mutableStateOf("") }
     fun updateOptions(value: AssistantOptions) {
-        if (value.endpoint != options.endpoint) apiKey = ""
+        if (completionUri(value.endpoint) != completionUri(options.endpoint)) apiKey = ""
         options = value
         value.save(graph.settings)
     }
@@ -212,6 +212,8 @@ internal fun SourceAssistantView(
                         }
                     } catch (_: CancellationException) {
                         SourceAnswer(status = SourceStatus.CANCELLED)
+                    } catch (failure: ApiFailure) {
+                        SourceAnswer(status = failure.status)
                     } catch (_: Exception) {
                         SourceAnswer(status = SourceStatus.MODEL_ERROR)
                     }
@@ -421,7 +423,9 @@ internal fun SourceAssistantView(
                                         fontSize = 13.sp,
                                         lineHeight = 20.sp,
                                     )
-                                    if (status == SourceStatus.MODEL_REQUIRED || status == SourceStatus.MODEL_ERROR) {
+                                    if (status == SourceStatus.MODEL_REQUIRED || status == SourceStatus.MODEL_ERROR ||
+                                        status.name.startsWith("API_")
+                                    ) {
                                         SourceChip(stringResource(Res.string.sa_models), colors, MaterialIconsDisplay_settings) {
                                             settingsOpen = true
                                         }
@@ -732,7 +736,13 @@ private fun StepRow(
     var expanded by remember(step.action, step.query) { mutableStateOf(false) }
     val count =
         step.count?.let {
-            stringResource(if (step.action == SourceAction.REVIEW) Res.string.sa_match_count else Res.string.sa_results, it)
+            val resource =
+                when (step.action) {
+                    SourceAction.REVIEW -> Res.string.sa_match_count
+                    SourceAction.VERIFY -> Res.string.sa_verified_count
+                    else -> Res.string.sa_results
+                }
+            stringResource(resource, it)
         }
     val available = step.count != null || step.results.isNotEmpty()
     Row(
@@ -766,6 +776,7 @@ private fun StepRow(
                 Text(stringResource(Res.string.sa_inspected), color = colors.secondary, fontSize = 12.sp)
             }
             step.results.forEachIndexed { index, card ->
+                step.claims.getOrNull(index)?.let { Text(it, color = colors.text, fontSize = 13.sp) }
                 val marked = if (card.lineId in step.selected) stringResource(Res.string.sa_selected) else ""
                 Text(
                     "${index + 1}. ${card.title} $marked",
@@ -778,14 +789,15 @@ private fun StepRow(
                     val body =
                         when (step.action) {
                             SourceAction.LINK -> card.link
-                            SourceAction.WRITE -> canonical(card.evidence.orEmpty())
+                            SourceAction.WRITE, SourceAction.VERIFY -> canonical(card.evidence.orEmpty())
                             else -> card.excerpt
                         }
                     Text(body, color = colors.text, fontSize = 13.sp, lineHeight = 19.sp)
                 }
             }
             step.output?.let {
-                Text(stringResource(Res.string.sa_written), color = colors.secondary, fontSize = 12.sp)
+                val heading = if (step.action == SourceAction.VERIFY) Res.string.sa_verified_text else Res.string.sa_written
+                Text(stringResource(heading), color = colors.secondary, fontSize = 12.sp)
                 SelectionContainer { Text(it.ifBlank { stringResource(Res.string.sa_no_evidence) }, color = colors.text) }
             }
         }
@@ -1025,6 +1037,7 @@ private val SourceAction.resource: StringResource
             SourceAction.RELATED -> Res.string.sa_related
             SourceAction.WRITE -> Res.string.sa_write
             SourceAction.REVIEW -> Res.string.sa_review
+            SourceAction.VERIFY -> Res.string.sa_verify
         }
 
 private val SourceAction.icon: ImageVector
@@ -1039,12 +1052,18 @@ private val SourceAction.icon: ImageVector
             SourceAction.BASE -> Book
             SourceAction.RELATED -> Library_books
             SourceAction.WRITE -> MaterialSymbolsMagicButton
-            SourceAction.REVIEW -> Filter
+            SourceAction.REVIEW, SourceAction.VERIFY -> Filter
         }
 
-private val SourceStatus.resource: StringResource
+internal val SourceStatus.resource: StringResource
     get() =
         when (this) {
+            SourceStatus.API_KEY -> Res.string.sa_api_key
+            SourceStatus.API_MODEL -> Res.string.sa_api_model
+            SourceStatus.API_QUOTA -> Res.string.sa_api_quota
+            SourceStatus.API_SERVER -> Res.string.sa_api_server
+            SourceStatus.API_NETWORK -> Res.string.sa_api_network
+            SourceStatus.API_FORMAT -> Res.string.sa_api_format
             SourceStatus.EMPTY -> Res.string.sa_no_results
             SourceStatus.DECLINED -> Res.string.sa_scope_only
             SourceStatus.MODEL_REQUIRED -> Res.string.sa_no_model

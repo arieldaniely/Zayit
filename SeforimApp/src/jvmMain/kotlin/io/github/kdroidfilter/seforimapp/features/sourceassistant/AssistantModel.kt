@@ -12,7 +12,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -27,7 +26,7 @@ internal fun interface AssistantModel {
 
 internal data class AssistantOptions(
     val api: Boolean = false,
-    val endpoint: String = "http://127.0.0.1:1234/v1",
+    val endpoint: String = ModelProvider.LOCAL.endpoint,
     val model: String = "",
     val full: Boolean = false,
     val rounds: Int = 5,
@@ -48,7 +47,9 @@ internal data class AssistantOptions(
         fun load(settings: Settings) =
             AssistantOptions(
                 settings.getBoolean("sa.api", false),
-                settings.getString("sa.endpoint", AssistantOptions().endpoint),
+                settings.getString("sa.endpoint", ModelProvider.LOCAL.endpoint).let {
+                    if (ModelProvider.identify(it) == ModelProvider.GEMINI) GEMINI_BASE else it
+                },
                 settings.getString("sa.model", ""),
                 settings.getBoolean("sa.full", false),
                 settings.getInt("sa.rounds", 5).coerceIn(2, 8),
@@ -58,21 +59,51 @@ internal data class AssistantOptions(
     }
 }
 
+internal const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+internal const val GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+internal fun URI.isGemini() = host.equals("generativelanguage.googleapis.com", ignoreCase = true)
+
 internal fun completionUri(endpoint: String): URI? {
     val base = endpoint.trim().trimEnd('/').removeSuffix("/chat/completions")
     val uri = runCatching { URI("$base/chat/completions") }.getOrNull() ?: return null
     if (uri.host == null || uri.userInfo != null || uri.query != null || uri.fragment != null) return null
+    if (uri.isGemini() && uri.scheme == "https" && uri.path in listOf("/chat/completions", "/v1beta/chat/completions")) {
+        return uri.resolve("/v1beta/openai/chat/completions")
+    }
     val loopback = uri.host in setOf("localhost", "127.0.0.1", "[::1]")
     return uri.takeIf { uri.scheme == "https" || uri.scheme == "http" && loopback }
 }
+
+internal class ApiFailure(
+    val status: SourceStatus,
+) : Exception(status.name)
+
+internal fun apiFailure(
+    code: Int,
+    body: String,
+): SourceStatus =
+    when {
+        code == 401 || code == 403 || code == 400 && body.contains("API_KEY_INVALID", ignoreCase = true) -> SourceStatus.API_KEY
+        code == 404 || body.contains("model_not_found") -> SourceStatus.API_MODEL
+        code == 429 -> SourceStatus.API_QUOTA
+        code >= 500 -> SourceStatus.API_SERVER
+        else -> SourceStatus.API_FORMAT
+    }
 
 internal class ApiModel(
     options: AssistantOptions,
     private val key: String,
 ) : AssistantModel {
     private val uri = requireNotNull(completionUri(options.endpoint))
-    private val name = options.model.trim().also { require(it.isNotEmpty()) }
-    private var structured = true
+    private val name = options.model.trim().let { if (uri.isGemini()) it.removePrefix("models/") else it }
+
+    init {
+        if (uri.isGemini() && key.isBlank()) throw ApiFailure(SourceStatus.API_KEY)
+        if (name.isBlank()) throw ApiFailure(SourceStatus.API_MODEL)
+    }
+
+    private var structured = uri.host != "api.anthropic.com"
 
     suspend fun checkConnection(): Boolean =
         decide(
@@ -86,15 +117,31 @@ internal class ApiModel(
         data: JsonObject,
         schema: JsonObject,
     ): JsonObject {
-        val response = request(instruction, data, schema)
-        if (structured && response.statusCode() in listOf(400, 422)) {
+        val response =
+            try {
+                request(instruction, data, schema)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                throw ApiFailure(SourceStatus.API_NETWORK)
+            }
+        val code = response.statusCode()
+        if (code != 200) {
+            val error = apiFailure(code, response.body())
+            if (!structured || code !in listOf(400, 422) || error != SourceStatus.API_FORMAT) throw ApiFailure(error)
             structured = false
             return decide(instruction, data, schema)
         }
-        check(response.statusCode() == 200) { "HTTP ${response.statusCode()}" }
-        val choice = Json.parseToJsonElement(response.body()).jsonObject.getValue("choices").jsonArray.first().jsonObject
-        if (choice.string("finish_reason") == "length") throw ModelContextFull()
-        val content = choice.getValue("message").jsonObject.getValue("content").jsonPrimitive.content
+        val content =
+            try {
+                val choice = Json.parseToJsonElement(response.body()).jsonObject.getValue("choices").jsonArray.first().jsonObject
+                if (choice.string("finish_reason") == "length") throw ModelContextFull()
+                choice.getValue("message").jsonObject.getValue("content").jsonPrimitive.content
+            } catch (full: ModelContextFull) {
+                throw full
+            } catch (_: Exception) {
+                throw ApiFailure(SourceStatus.API_FORMAT)
+            }
         return parseDecision(content)
     }
 
@@ -106,6 +153,7 @@ internal class ApiModel(
         val body =
             buildJsonObject {
                 put("model", name)
+                if (uri.host == "api.anthropic.com") put("max_tokens", 4096)
                 putJsonArray("messages") {
                     addJsonObject {
                         put("role", "system")
@@ -135,12 +183,9 @@ internal class ApiModel(
                 .apply { if (key.isNotBlank()) header("Authorization", "Bearer ${key.trim()}") }
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                 .build()
-        return client.sendAsync(request, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8)).awaitResult()
+        return apiClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8)).awaitResult()
     }
 
-    private companion object {
-        val client: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
-    }
 }
 
 internal fun parseDecision(content: String): JsonObject {

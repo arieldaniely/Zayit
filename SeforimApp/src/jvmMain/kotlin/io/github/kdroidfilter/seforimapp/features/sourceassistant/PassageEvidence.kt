@@ -62,7 +62,7 @@ internal fun literalMatches(
     val keywords = terms(question)
     if (keywords.isEmpty() || keywords.size == 1 && keywords.single().length < 5) return emptyList()
     return candidates.mapNotNull { card ->
-        val passage = card.excerpt.take(320)
+        val passage = centeredPassage(card.excerpt, keywords.first(), 320)
         if (!terms(passage).containsAll(keywords)) return@mapNotNull null
         card.copy(evidence = passage)
     }.take(2)

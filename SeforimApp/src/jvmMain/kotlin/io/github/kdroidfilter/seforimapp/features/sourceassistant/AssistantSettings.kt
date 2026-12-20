@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.jewel.ui.component.DefaultButton
+import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.Text
 import seforimapp.seforimapp.generated.resources.*
 
@@ -163,7 +164,9 @@ private fun ApiFields(
 ) {
     val scope = rememberCoroutineScope()
     var status by remember(options.endpoint, options.model, apiKey) { mutableStateOf<StringResource?>(null) }
-    val checking = status == Res.string.sa_checking
+    var models by remember(options.endpoint, apiKey) { mutableStateOf<List<String>?>(null) }
+    var loading by remember(options.endpoint, apiKey) { mutableStateOf(false) }
+    val checking = status == Res.string.sa_checking || loading
 
     @Composable
     fun field(
@@ -187,18 +190,59 @@ private fun ApiFields(
         }
     }
 
-    val endpoints = listOf(AssistantOptions().endpoint, "https://api.openai.com/v1")
-    Choices(
-        listOf(stringResource(Res.string.sa_local_url), stringResource(Res.string.sa_remote_url)),
-        endpoints.indexOf(options.endpoint),
-        colors,
-        !checking,
-    ) { update(options.copy(endpoint = endpoints[it])) }
+    val provider = ModelProvider.identify(options.endpoint)
+    ModelProvider.entries.chunked(3).forEach { row ->
+        Choices(
+            row.map { stringResource(it.label) },
+            row.indexOfFirst { it == provider },
+            colors,
+            !checking,
+        ) { index ->
+            val next = row[index]
+            val name =
+                when {
+                    provider == next && options.model.isNotBlank() -> options.model
+                    next == ModelProvider.GEMINI -> GEMINI_MODEL
+                    else -> ""
+                }
+            update(options.copy(endpoint = next.endpoint, model = name))
+        }
+    }
     field(Res.string.sa_server, options.endpoint) { update(options.copy(endpoint = it)) }
     val valid = completionUri(options.endpoint) != null
     if (!valid) Text(stringResource(Res.string.sa_invalid), color = colors.secondary, fontSize = 12.sp)
-    field(Res.string.sa_model_id, options.model) { update(options.copy(model = it)) }
     field(Res.string.sa_key, apiKey, true, onKey)
+    OutlinedButton(
+        enabled = valid && !checking,
+        modifier = Modifier.fillMaxWidth(),
+        onClick = {
+            loading = true
+            status = null
+            scope.launch {
+                try {
+                    models = loadModels(options.endpoint, apiKey)
+                } catch (failure: ApiFailure) {
+                    models = null
+                    status = failure.status.resource
+                } finally {
+                    loading = false
+                }
+            }
+        },
+    ) {
+        val label =
+            when {
+                loading -> Res.string.sa_loading_models
+                models == null -> Res.string.sa_list_models
+                else -> Res.string.sa_refresh_models
+            }
+        Text(stringResource(label))
+    }
+    models?.let { names ->
+        ModelPicker(names, options.model, colors, !checking) { update(options.copy(model = it)) }
+    }
+    Text(stringResource(Res.string.sa_model_help), color = colors.secondary, fontSize = 12.sp, lineHeight = 18.sp)
+    field(Res.string.sa_model_id, options.model) { update(options.copy(model = it)) }
     DefaultButton(
         enabled = valid && options.model.isNotBlank() && !checking,
         onClick = {
@@ -207,6 +251,8 @@ private fun ApiFields(
                 status =
                     try {
                         if (ApiModel(options, apiKey).checkConnection()) Res.string.sa_connected else Res.string.sa_failed
+                    } catch (failure: ApiFailure) {
+                        failure.status.resource
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
@@ -216,4 +262,81 @@ private fun ApiFields(
         },
     ) { Text(stringResource(Res.string.sa_test)) }
     status?.let { Text(stringResource(it), color = colors.secondary, fontSize = 13.sp) }
+}
+
+private val ModelProvider.label: StringResource
+    get() =
+        when (this) {
+            ModelProvider.GEMINI -> Res.string.sa_gemini
+            ModelProvider.OPENAI -> Res.string.sa_remote_url
+            ModelProvider.CLAUDE -> Res.string.sa_claude
+            ModelProvider.GROQ -> Res.string.sa_groq
+            ModelProvider.MISTRAL -> Res.string.sa_mistral
+            ModelProvider.DEEPSEEK -> Res.string.sa_deepseek
+            ModelProvider.OPENROUTER -> Res.string.sa_openrouter
+            ModelProvider.XAI -> Res.string.sa_xai
+            ModelProvider.LOCAL -> Res.string.sa_local_url
+        }
+
+private const val PAGE_SIZE = 5
+
+@Composable
+private fun ModelPicker(
+    names: List<String>,
+    selected: String,
+    colors: SourcePalette,
+    enabled: Boolean,
+    choose: (String) -> Unit,
+) {
+    var filter by remember(names) { mutableStateOf("") }
+    var page by remember(names, filter) { mutableStateOf(0) }
+    val matches = remember(names, filter) { names.filter { it.contains(filter.trim(), ignoreCase = true) } }
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, colors.border, shape).padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        BasicTextField(
+            filter,
+            { filter = it },
+            Modifier.fillMaxWidth().background(colors.tint, shape).padding(9.dp),
+            singleLine = true,
+            textStyle = TextStyle(color = colors.text, fontSize = 13.sp),
+            cursorBrush = SolidColor(colors.accent),
+            decorationBox = { inner ->
+                androidx.compose.foundation.layout.Box {
+                    if (filter.isEmpty()) {
+                        Text(stringResource(Res.string.sa_models_filter, names.size), color = colors.secondary, fontSize = 12.sp)
+                    }
+                    inner()
+                }
+            },
+        )
+        if (matches.isEmpty()) Text(stringResource(Res.string.sa_empty_models), color = colors.secondary, fontSize = 12.sp)
+        matches.drop(page * PAGE_SIZE).take(PAGE_SIZE).forEach { name ->
+            val active = name == selected
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (active) colors.tint else Color.Transparent)
+                    .clickable(enabled = enabled) { choose(name) }
+                    .padding(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (active) Text(stringResource(Res.string.sa_selected_model), color = colors.accent, fontSize = 12.sp)
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(name, Modifier.weight(1f), color = colors.text, fontSize = 13.sp, textAlign = TextAlign.Start)
+                }
+            }
+        }
+        if (matches.size > PAGE_SIZE) {
+            val pages = (matches.size + PAGE_SIZE - 1) / PAGE_SIZE
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { page-- }, enabled = page > 0) { Text(stringResource(Res.string.sa_prev_models)) }
+                Text("${page + 1} / $pages", Modifier.weight(1f), color = colors.secondary, textAlign = TextAlign.Center)
+                OutlinedButton(onClick = { page++ }, enabled = page + 1 < pages) { Text(stringResource(Res.string.sa_next_models)) }
+            }
+        }
+    }
 }

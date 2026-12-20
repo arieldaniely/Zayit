@@ -34,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -135,7 +136,7 @@ fun LineCommentsView(
 
     // Animation settings with stable memorization
     val textSizes = rememberAnimatedTextSettings()
-    val findQuery by AppSettings.findQueryFlow(uiState.tabId).collectAsState("")
+    val findQuery = AppSettings.findQuery(uiState.tabId)
     val showFind by AppSettings.findBarOpenFlow(uiState.tabId).collectAsState()
     val activeQuery = if (showFind) findQuery else ""
 
@@ -988,13 +989,16 @@ private fun CommentaryItem(
                     }
                 }
 
+            var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
             Text(
                 text = display,
+                modifier = Modifier.referenceLinkUnderline(display) { textLayout },
                 textAlign = TextAlign.Justify,
                 fontFamily = fontFamily,
                 lineHeight = (textSizes.commentTextSize * textSizes.lineHeight).sp,
                 inlineContent = inlineImageContent,
                 onTextLayout = { result ->
+                    textLayout = result
                     val cw = result.layoutInput.constraints.maxWidth
                     if (cw > 0 && cw != Int.MAX_VALUE) onLayoutWidthMeasure(cw)
                 },

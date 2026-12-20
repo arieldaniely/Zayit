@@ -39,6 +39,7 @@ import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.bookdeta
 import io.github.kdroidfilter.seforimapp.features.bookcontent.ui.panels.notes.NoteDraftAnchor
 import io.github.kdroidfilter.seforimapp.features.search.SearchHomeUiState
 import io.github.kdroidfilter.seforimapp.features.search.domain.SearchEntity
+import io.github.kdroidfilter.seforimapp.icons.TablerInfoSquare
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -48,8 +49,8 @@ import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.splitpane.ExperimentalSplitPaneApi
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
-import org.jetbrains.jewel.ui.component.IconActionButton
-import org.jetbrains.jewel.ui.icons.AllIconsKeys
+import org.jetbrains.jewel.ui.component.Icon
+import org.jetbrains.jewel.ui.component.IconButton
 import seforimapp.seforimapp.generated.resources.*
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -405,11 +406,14 @@ internal fun BreadcrumbSection(
             modifier = Modifier.fillMaxWidth().padding(vertical = verticalPadding, horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconActionButton(
-                key = AllIconsKeys.General.Information,
-                contentDescription = stringResource(Res.string.book_information_title),
-                onClick = { onEvent(BookContentEvent.ToggleBookDetails) },
-            )
+            IconButton(onClick = { onEvent(BookContentEvent.ToggleBookDetails) }) {
+                Icon(
+                    imageVector = TablerInfoSquare,
+                    contentDescription = stringResource(Res.string.book_information_title),
+                    modifier = Modifier.size(16.dp),
+                    tint = JewelTheme.globalColors.text.normal,
+                )
+            }
             Spacer(Modifier.width(8.dp))
             BreadcrumbView(
                 uiState = uiState,

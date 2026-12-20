@@ -159,6 +159,7 @@ internal fun buildLineAnnotation(
             imageContentBuilder = imageContentBuilder,
             // Their passages, for the commentaries a click on the text brings forward
             anchorCommentators = anchorCommentators,
+            underlineLinksOnHover = false,
         )
     return LineAnnotation(annotated, inline.toMap())
 }

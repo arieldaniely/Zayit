@@ -185,7 +185,20 @@ private fun ReaderBar(
     // A search's results have no navigation bar (their tabs filter); the end bar keeps the zoom for the preview
     Box(Modifier.fillMaxHeight()) {
         if (start) {
-            StartVerticalBar(uiState = uiState, onEvent = viewModel::onEvent, showNotes = destination !is TabsDestination.Search)
+            StartVerticalBar(
+                uiState = uiState,
+                onEvent = viewModel::onEvent,
+                showNotes = destination !is TabsDestination.Search,
+                showSourceAssistant = io.github.kdroidfilter.seforimapp.features.sourceassistant.SOURCE_ASSISTANT_ENABLED,
+                sourceAssistantOpen =
+                    io.github.kdroidfilter.seforimapp.features.sourceassistant.SOURCE_ASSISTANT_ENABLED &&
+                        openWindow.sourceAssistantOpen,
+                onToggleSourceAssistant = {
+                    if (io.github.kdroidfilter.seforimapp.features.sourceassistant.SOURCE_ASSISTANT_ENABLED) {
+                        openWindow.sourceAssistantOpen = !openWindow.sourceAssistantOpen
+                    }
+                },
+            )
         } else if (uiState.navigation.selectedBook != null || destination is TabsDestination.Search) {
             EndVerticalBar(
                 uiState = uiState,

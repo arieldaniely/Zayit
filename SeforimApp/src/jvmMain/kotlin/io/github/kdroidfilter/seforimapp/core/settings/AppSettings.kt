@@ -1,5 +1,7 @@
 package io.github.kdroidfilter.seforimapp.core.settings
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.text.TextRange
 import com.russhwolf.settings.Settings
 import com.russhwolf.settings.get
 import com.russhwolf.settings.set
@@ -312,7 +314,7 @@ object AppSettings {
     // Find-in-page state (scoped per tab, not persisted)
     private const val MAX_FIND_PREFILL_LENGTH = 250
     private val WHITESPACE = Regex("\\s+")
-    private val findQueryFlowByTab = mutableMapOf<String, MutableStateFlow<String>>()
+    private val findFieldsByTab = mutableMapOf<String, TextFieldState>()
     private val findBarOpenFlowByTab = mutableMapOf<String, MutableStateFlow<Boolean>>()
     private val findSmartModeByTab = mutableMapOf<String, MutableStateFlow<Boolean>>()
     private val findFocusRequestByTab = mutableMapOf<String, MutableStateFlow<Int>>()
@@ -326,8 +328,6 @@ object AppSettings {
             MutableSharedFlow(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         }
 
-    private fun queryFlowFor(tabId: String): MutableStateFlow<String> = findQueryFlowByTab.getOrPut(tabId) { MutableStateFlow("") }
-
     private fun findOpenFlowFor(tabId: String): MutableStateFlow<Boolean> = findBarOpenFlowByTab.getOrPut(tabId) { MutableStateFlow(false) }
 
     private fun smartModeFlowFor(tabId: String): MutableStateFlow<Boolean> = findSmartModeByTab.getOrPut(tabId) { MutableStateFlow(false) }
@@ -335,13 +335,26 @@ object AppSettings {
     private fun markedLineFlowFor(tabId: String): MutableStateFlow<Long?> =
         deepLinkMarkedLineByTab.getOrPut(tabId) { MutableStateFlow(null) }
 
-    fun findQueryFlow(tabId: String): StateFlow<String> = queryFlowFor(tabId).asStateFlow()
+    // The raw field text can be shorter than the minimum searchable query.
+    fun findFieldState(tabId: String): TextFieldState = findFieldsByTab.getOrPut(tabId) { TextFieldState() }
+
+    fun findQuery(tabId: String): String =
+        findFieldState(tabId)
+            .text
+            .toString()
+            .takeIf { it.length >= 2 }
+            .orEmpty()
 
     fun setFindQuery(
         tabId: String,
         q: String,
     ) {
-        queryFlowFor(tabId).value = q
+        val field = findFieldState(tabId)
+        if (field.text.toString() == q) return
+        field.edit {
+            replace(0, length, q)
+            selection = TextRange(0, length)
+        }
     }
 
     fun findBarOpenFlow(tabId: String): StateFlow<Boolean> = findOpenFlowFor(tabId).asStateFlow()
@@ -370,7 +383,7 @@ object AppSettings {
     ) {
         val open = findOpenFlowFor(tabId)
         val prefill = selection.replace(WHITESPACE, " ").trim()
-        if (!open.value && prefill.length in 2..MAX_FIND_PREFILL_LENGTH) queryFlowFor(tabId).value = prefill
+        if (!open.value && prefill.length in 2..MAX_FIND_PREFILL_LENGTH) setFindQuery(tabId, prefill)
         open.value = true
         focusRequestFlowFor(tabId).value++
     }
@@ -388,7 +401,7 @@ object AppSettings {
         val flow = findOpenFlowFor(tabId)
         flow.value = !flow.value
         if (!flow.value) {
-            queryFlowFor(tabId).value = ""
+            setFindQuery(tabId, "")
             smartModeFlowFor(tabId).value = false
         }
     }

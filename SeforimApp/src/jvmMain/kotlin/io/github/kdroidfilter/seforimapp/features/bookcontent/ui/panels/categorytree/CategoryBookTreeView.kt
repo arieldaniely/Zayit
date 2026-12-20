@@ -170,11 +170,12 @@ fun CategoryBookTreeView(
     }
 
     // 3) After restoration, if a book is selected, ensure it's brought into view once.
-    var didAutoCenter by remember(navigationState.selectedBook?.id) { mutableStateOf(false) }
-    LaunchedEffect(navigationState.selectedBook?.id, treeItems.size, hasRestored, didAutoCenter) {
+    var didAutoCenter by remember(navigationState.selectedBook?.id, isPdfEdition) { mutableStateOf(false) }
+    LaunchedEffect(navigationState.selectedBook?.id, isPdfEdition, treeItems.size, hasRestored, didAutoCenter) {
         val selId = navigationState.selectedBook?.id ?: return@LaunchedEffect
         if (!didAutoCenter && hasRestored && treeItems.isNotEmpty()) {
-            val idx = treeItems.indexOfFirst { it.id == "book_${'$'}selId" }
+            val selectedItemId = if (isPdfEdition) "pdf_book_$selId" else "book_$selId"
+            val idx = treeItems.indexOfFirst { it.id == selectedItemId }
             if (idx >= 0) {
                 if (revealSelectionOnly) listState.revealItem(idx) else listState.scrollToItem(idx, 0)
                 didAutoCenter = true

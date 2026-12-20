@@ -111,7 +111,7 @@ class PersonalLibraryImporterTest {
                             """
                             <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
                                 <Relationship Id="native" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
-                                    Target="zayita://book/1/line/101" TargetMode="External"/>
+                                    Target="seforim://line/101" TargetMode="External"/>
                                 <Relationship Id="external" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
                                     Target="https://example.org" TargetMode="External"/>
                             </Relationships>

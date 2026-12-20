@@ -304,7 +304,7 @@ private class DocxInlineRenderer(
             ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
 
     private fun isSupportedLink(target: String): Boolean =
-        runCatching { URI(target).scheme?.lowercase() in setOf("https", "http", "otzaria", "zayit", "zayita") }
+        runCatching { URI(target).scheme?.lowercase() in setOf("https", "http", "mailto", "otzaria", "zayit", "zayita", "seforim") }
             .getOrDefault(false)
 }
 
